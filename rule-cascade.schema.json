@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rulescascade.com/schema/v1/rule-cascade.schema.json",
-  "title": "Rule Cascade 1.0 - RuleSet document",
+  "title": "Rule Cascade 1.1 - RuleSet document",
   "description": "Rule Cascade contract: a language-agnostic business rule document. Author it in YAML or JSON. Every object marked extensible accepts x-* fields.",
   "type": "object",
   "required": [
@@ -372,7 +372,7 @@
       "additionalProperties": false
     },
     "Expr": {
-      "description": "Expression AST, core profile 1.0. A literal, a variable reference, an operator call or a function call. No implicit type coercion. The pattern argument of 'matches' must be a string literal.",
+      "description": "Expression AST, core profile 1.1. A literal, a variable reference, an operator call or a function call. No implicit type coercion. The pattern argument of 'matches' must be a string literal.",
       "anyOf": [
         {
           "type": [
@@ -451,7 +451,9 @@
                     "filter",
                     "typeOf",
                     "daysBetween",
-                    "yearsBetween"
+                    "yearsBetween",
+                    "isDate",
+                    "isDateTime"
                   ]
                 },
                 {

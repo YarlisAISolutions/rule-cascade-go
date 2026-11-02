@@ -76,6 +76,37 @@ func TestSchemaUsesOnlySupportedKeywords(t *testing.T) {
 	walk(ruleSetSchema(), "#")
 }
 
+// An invalid expression is checked against every branch of Expr at every level; each answer is
+// kept, so the time grows with the size of the expression, not exponentially with its depth.
+func TestDeepInvalidExpressionIsRejectedQuickly(t *testing.T) {
+	nodes := map[string]string{
+		"no operator":  `{"op":null,"args":[%s]}`,
+		"no function":  `{"fn":null,"args":[%s]}`,
+		"op and fn":    `{"op":"and","fn":"f","args":[%s]}`,
+		"valid parent": `{"op":"not","args":[%s]}`,
+	}
+	for name, node := range nodes {
+		expr := "true"
+		if name == "valid parent" {
+			expr = `{"op":null,"args":[true]}`
+		}
+		for range 40 {
+			expr = strings.Replace(node, "%s", expr, 1)
+		}
+		doc := mustParse(t, `{"ruleCascade":"1.0.0","kind":"RuleSet","metadata":{"id":"t.deep","version":"1.0.0","title":"Deep"},
+			"scope":[{"level":"organization","id":"t"}],"rules":[{"id":"t.deep","kind":"validation","target":{"entity":"Thing"},"operations":["create"],"assert":`+expr+`,
+			"severity":"error","finding":{"code":"T-1","message":"m"}}]}`)
+		start := time.Now()
+		problems := schemaProblems(doc)
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+		if len(problems) != 1 || problems[0].Code != "SCHEMA_INVALID" || !strings.HasPrefix(problems[0].Message, "rules/0/assert: ") {
+			t.Errorf("%s: %v", name, problems)
+		}
+	}
+}
+
 func TestParseKeepsOrderAndNumbers(t *testing.T) {
 	const text = `{"b":1,"a":[1.50,{"z":null,"y":true}],"c":1e2,"b2":"x","big":12345678901234567890123}`
 	v, err := ParseJSON([]byte(text))
@@ -451,6 +482,20 @@ func TestEvaluateRefusesMalformedRequests(t *testing.T) {
 			t.Errorf("a manifest under the wrong channel: %v", err)
 		}
 	}
+	// then each manifest's ruleCascade, after the shape of both
+	for _, c := range []struct{ bundle, want string }{
+		{strings.Replace(testBundle(), `"channel":"client",`, `"channel":"client","ruleCascade":"1.2.0",`, 1), "VERSION_UNSUPPORTED"},
+		{strings.Replace(testBundle(), `"channel":"server",`, `"channel":"server","ruleCascade":"2.0.0",`, 1), "VERSION_UNSUPPORTED"},
+		{strings.Replace(strings.Replace(testBundle(), `"channel":"server",`, `"channel":"server","ruleCascade":"1.2.0",`, 1),
+			`"channel":"client",`, ``, 1), "BUNDLE_INVALID"},
+	} {
+		if _, err := FromBundle(mustParse(t, c.bundle)); !errors.As(err, &failure) || failure.Codes()[0] != c.want {
+			t.Errorf("expected %s: %v", c.want, err)
+		}
+	}
+	if _, err := FromBundle(mustParse(t, strings.Replace(testBundle(), `"channel":"server",`, `"channel":"server","ruleCascade":"1.1.0",`, 1))); err != nil {
+		t.Errorf("a bundle with a 1.1 manifest: %v", err)
+	}
 }
 
 func TestEngineServe(t *testing.T) {
@@ -467,7 +512,7 @@ func TestEngineServe(t *testing.T) {
 	if lines[0] != `{"id":1,"ok":true,"result":200000}` {
 		t.Errorf("a long line: %s", lines[0])
 	}
-	if !strings.HasPrefix(lines[1], `{"id":2,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"`+Version+`","ruleCascade":"1.0.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}`) {
+	if !strings.HasPrefix(lines[1], `{"id":2,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"`+Version+`","ruleCascade":"1.1.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}`) {
 		t.Errorf("version: %s", lines[1])
 	}
 	if !strings.HasPrefix(lines[2], `{"ok":false,"error":{"code":"BAD_REQUEST"`) {
@@ -510,6 +555,68 @@ func TestVersionSatisfies(t *testing.T) {
 	} {
 		if got := VersionSatisfies(c.version, c.wanted); got != c.ok {
 			t.Errorf("VersionSatisfies(%s, %s) = %v", c.version, c.wanted, got)
+		}
+	}
+}
+
+// A runtime implements its own major version up to its own minor version (specification section 10).
+func TestImplements(t *testing.T) {
+	for v, want := range map[any]bool{"1.0.0": true, "1.0.7": true, "1.1.0": true, "1.01.0": true, "1.2.0": false, "2.0.0": false,
+		"0.1.0": false, "1.1": false, "1.1.0.0": false, "1.1.0\n": false, " 1.1.0": false, "1.1.0-rc.1": false,
+		"1.99999999999999999999.0": false, "99999999999999999999.0.0": false, "": false, 1.1: false, nil: false} {
+		if got := implements(v); got != want {
+			t.Errorf("implements(%q) = %v", v, got)
+		}
+	}
+}
+
+// isDate and isDateTime are true exactly when daysBetween accepts the value, in that form.
+func TestDatePredicatesAgreeWithTheDateOperators(t *testing.T) {
+	for _, s := range []string{"2026-10-03", "2024-02-29", "2023-02-29", "2026-1-03", "2026-10-03T09:00:00Z", "2026-10-03T09:00:00.5-04:00",
+		"2026-10-03T09:00Z", "2026-10-03T09:00:00.Z", "2026-10-03T09:00:00+0100", "9999-12-31T23:59:59-00:01", "2026-10-03 ", "2026-10-03Z",
+		"\uff12\uff10\uff12\uff16-10-03", "2026-10-03T09:00:00Z ", "0001-01-01T00:00:00Z", "", "T", "2026-10-03T"} {
+		eval := func(op string, args ...any) (any, error) {
+			return EvaluateExpression(map[string]any{"op": op, "args": args}, nil, nil, nil)
+		}
+		_, err := eval("daysBetween", s, "2026-10-03")
+		date, err1 := eval("isDate", s)
+		dateTime, err2 := eval("isDateTime", s)
+		if err1 != nil || err2 != nil {
+			t.Errorf("%q: an evaluation error: %v %v", s, err1, err2)
+			continue
+		}
+		if accepted := date == true || dateTime == true; accepted != (err == nil) || (date == true && dateTime == true) {
+			t.Errorf("%q: isDate %v, isDateTime %v, daysBetween error %v", s, date, dateTime, err)
+		}
+	}
+}
+
+// The resolved ruleCascade is the later of the document's and the parent's, and the manifests carry it.
+func TestResolvedVersionIsTheLatestOfTheChain(t *testing.T) {
+	doc := func(id, version, parent string) any {
+		extends, scope := "", `[{"level":"organization","id":"v"}]`
+		if parent != "" {
+			extends, scope = `"extends":[{"ruleset":"`+parent+`","version":"^1.0.0"}],`, `[{"level":"organization","id":"v"},{"level":"application","id":"app"}]`
+		}
+		return mustParse(t, `{"ruleCascade":"`+version+`","kind":"RuleSet","metadata":{"id":"`+id+`","version":"1.0.0","title":"T"},`+
+			extends+`"scope":`+scope+`,"rules":[]}`)
+	}
+	for _, c := range []struct{ child, parent, want string }{
+		{"1.0.0", "1.1.0", "1.1.0"}, {"1.1.0", "1.0.0", "1.1.0"}, {"1.0.9", "1.0.10", "1.0.9"}, {"1.1.0", "1.1.3", "1.1.0"}, {"1.0.7", "", "1.0.7"},
+	} {
+		registry := map[string]any{}
+		if c.parent != "" {
+			registry["v.base"] = doc("v.base", c.parent, "")
+		}
+		rs, err := Load(doc("v.app", c.child, map[bool]string{true: "v.base"}[c.parent != ""]), registry, nil)
+		if err != nil {
+			t.Errorf("%s over %s: %v", c.child, c.parent, err)
+			continue
+		}
+		for _, channel := range []string{"server", "client"} {
+			if mf, _ := rs.Manifest(channel); rs.Resolved().get("ruleCascade") != c.want || mf.get("ruleCascade") != c.want {
+				t.Errorf("%s over %s: the %s manifest is %v, want %s", c.child, c.parent, channel, mf.get("ruleCascade"), c.want)
+			}
 		}
 	}
 }
@@ -590,6 +697,19 @@ func TestFromManifest(t *testing.T) {
 		var failure *LoadError
 		if _, err := FromManifest(mustParse(t, broken)); !errors.As(err, &failure) || failure.Codes()[0] != "MANIFEST_INVALID" {
 			t.Errorf("%s: %v", broken, err)
+		}
+	}
+	// a manifest's ruleCascade must be a version the runtime implements; absent is 1.0.0
+	for version, want := range map[string]string{`"1.1.0"`: "", `"1.0.3"`: "", `"1.2.0"`: "VERSION_UNSUPPORTED", `"2.0.0"`: "VERSION_UNSUPPORTED",
+		`null`: "VERSION_UNSUPPORTED", `1.1`: "VERSION_UNSUPPORTED", `"1.1"`: "VERSION_UNSUPPORTED"} {
+		versioned := strings.Replace(manifest, `"rules":[],`, `"rules":[],"ruleCascade":`+version+`,`, 1)
+		var failure *LoadError
+		if _, err := FromManifest(mustParse(t, versioned)); (want == "" && err != nil) || (want != "" && (!errors.As(err, &failure) || failure.Codes()[0] != want)) {
+			t.Errorf("a manifest for %s: %v", version, err)
+		}
+		broken := strings.Replace(versioned, `"channel":"client",`, ``, 1) // the shape is checked first
+		if _, err := FromManifest(mustParse(t, broken)); !errors.As(err, &failure) || failure.Codes()[0] != "MANIFEST_INVALID" {
+			t.Errorf("a manifest without a channel for %s: %v", version, err)
 		}
 	}
 	// a bundle has both channels, the default is the server's, and only its two manifests are kept

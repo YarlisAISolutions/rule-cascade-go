@@ -5,7 +5,7 @@ description: Enforce Rule Cascade rules in Python services and jobs (FastAPI, Dj
 
 # Rule Cascade in Python
 
-Package: `pip install rule-cascade` (Python 3.10+; import `rule_cascade`). Bundles come from
+Package: `pip install rule-cascade` (Python 3.11+; import `rule_cascade`). Bundles come from
 `rcas compile --all` into `{{out}}/`. Never evaluate the YAML at run time and never copy a rule into
 code.
 

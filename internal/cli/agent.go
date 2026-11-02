@@ -173,7 +173,7 @@ var languageSkill = map[string]string{"ts": "rules-cascade-typescript", "python"
 	"java": "rules-cascade-java", "go": "rules-cascade-go", "other": "rules-cascade-engine"}
 
 // coreSkills are written for every project.
-var coreSkills = []string{"rules-cascade", "rules-cascade-review", "rules-cascade-migrate"}
+var coreSkills = []string{"rules-cascade", "rules-cascade-review", "rules-cascade-migrate", "rules-cascade-architecture"}
 
 // skillsFor lists the skills for a project's languages: the core ones and one per language, or every
 // language skill when no language is known.

@@ -5,7 +5,7 @@ an API. It gives a procedure to follow (section 2), a table of responsibilities 
 checklist to audit against (section 4) and the mistakes that are made most often (section 5).
 
 The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. The running example is the
-payments contract in [`examples/contracts`](../examples/contracts), which the
+[payments contract](../examples/contracts), which the
 [React example](../examples/frontend-react) and the
 [Spring Boot example](../examples/backend-spring-boot) both enforce. The rules themselves are
 explained in the [rule cookbook](cookbook.md); the exact behaviour of every runtime is defined by
@@ -140,7 +140,7 @@ components:
         resolutions:
           type: array
           items:
-            $ref: "../../spec/v1/rule-evaluation.openapi.yaml#/components/schemas/Resolution"
+            $ref: "rule-evaluation.openapi.yaml#/components/schemas/Resolution"
 ```
 
 `TransferEnvelope` holds the transfer and the evaluation; `RuleViolation` is a problem-details
@@ -273,7 +273,7 @@ Python reference implementation gives the same results.
    OpenAPI bindings and runs the golden tests.
 
    ```console
-   $ rcas check examples/contracts/*.ruleset.yaml
+   $ rcas check acme-org-base.ruleset.yaml payments-transfer.ruleset.yaml
    acme.org.base@1.2.0  sha256:4dff42ddd5da...  3 rules (2 client-safe), 2 params
      3 golden tests, 0 failed
    acme.payments.transfer@1.0.0  sha256:c192dd53b5b1...  14 rules (9 client-safe), 4 params
@@ -283,7 +283,7 @@ Python reference implementation gives the same results.
 2. Compile the bundle and keep it as a build artefact.
 
    ```console
-   $ rcas compile examples/contracts/payments-transfer.ruleset.yaml \
+   $ rcas compile payments-transfer.ruleset.yaml \
        -o build/acme.payments.transfer.bundle.json
    wrote build/acme.payments.transfer.bundle.json  acme.payments.transfer@1.0.0  sha256:c192dd53b5b1d307d52ccbc27fc1674114e8714d53b699b24088a648ae242c7e
    ```
@@ -356,7 +356,7 @@ The backend holds the decision. It does seven things, in this order.
    from the `x-rule-cascade` tag of the route, never from the request.
 4. **On `deny`, return `422`** with RFC 9457 problem details that carry the whole evaluation result.
    Change nothing.
-   Every runtime builds this answer the same way (`conformance/problem-details.json`): `enforce`
+   Every runtime builds this answer the same way (a conformance case checks it): `enforce`
    raises a rule-violation error whose `problem()` is the body, and the HTTP helpers send it.
 
    | Runtime | Enforce | The 422 answer | One-line integration |
@@ -390,7 +390,7 @@ persistence with its outbox, its logger and its authenticated principal.
 
 #### Java and Spring Boot
 
-From [`examples/backend-spring-boot`](../examples/backend-spring-boot). Start-up, in
+From the [Spring Boot example](../examples/backend-spring-boot). Start-up, in
 `RuleCascadeConfiguration`; an exception that leaves the bean method stops the application:
 
 ```java
@@ -574,11 +574,11 @@ $ echo '{"entity": "Transfer", "operation": "create", "data": {"type": "domestic
 It prints the evaluation result as JSON (here `"decision": "deny"` with the findings `ORG-TRF-003`
 and `PAY-TRF-001`) and exits with status 0 whatever the decision. A service keeps one
 `rcas engine` process alive instead, sends `load` once and then one `evaluate` line per
-request; [`examples/engine-clients`](../examples/engine-clients/README.md) has clients in nine
+request; the [engine-client examples](../examples/engine-clients/README.md) have clients in nine
 languages, and the same engine as a WebAssembly module. The answer to `load` lists the custom
 operators the engine lacks as `missingOperators`: refuse to start when it is not empty.
 
-**The rule server.** [`packages/server`](../packages/server/README.md) serves the same evaluation
+**The rule server.** [`@rules-cascade/server`](../packages/server/README.md) serves the same evaluation
 over HTTP: `POST /evaluations` with the evaluation request plus `"ruleset": "<id>"` returns the
 evaluation result. Set `RULE_SERVER_TOKEN`, and keep the endpoint away from browsers: it evaluates
 whatever `actor` the caller sends, so only your backend may call it.
@@ -841,7 +841,7 @@ function Findings({ list, user, resolve }: { list: Finding[]; user: User; resolv
 }
 ```
 
-[`examples/frontend-react`](../examples/frontend-react) is a complete, styled form built on the
+The [React example](../examples/frontend-react) is a complete, styled form built on the
 same hook. A manifest that lists custom operators needs them as the third argument of the hook and
 of `evaluate`; pass the same object on every render.
 

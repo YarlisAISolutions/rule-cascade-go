@@ -49,6 +49,7 @@ is immutable: the same id and version always have the same checksum.
 | Add an `info` rule, a message, a locale, a golden test; reword a message | patch |
 | Add a `warning` without acknowledgement, a `state` or `compute` rule, a parameter, a function, a type | minor |
 | Add an `error` rule or a warning that must be acknowledged; raise a severity; tighten a parameter; remove or rename a rule, parameter, function, type, place id or finding code; change `enforcement` | major |
+| Raise `ruleCascade` (for example to `1.1.0`, to use `isDate`), directly or by taking a parent that raised it | major: a runtime that does not implement the new version refuses the bundle |
 
 A child that pins `^1.2.0` on its parent takes patches and minors automatically and has to choose to
 take a major.
@@ -263,7 +264,9 @@ rounded to 15 significant digits. [`NUMBER_NOT_PORTABLE` for a literal with more
 **5.10 MUST** read the current time from `ctx.now` and nowhere else, and write dates as RFC 3339:
 `2026-10-03`, or a date-time with seconds and an offset such as `2026-10-03T09:00:00Z`. A date-time
 is converted to UTC before its calendar date is taken. Anything else is an evaluation error, so
-guard a date that comes from the user (`isIsoDate` is a function of the rule catalog):
+guard a date that comes from the user. In a ruleset for specification 1.1 or later, guard with
+`isDate` or `isDateTime`, which accept exactly what the date operators accept; in a 1.0 ruleset, with
+a function such as `isIsoDate` of the rule catalog, which checks only the shape:
 
 ```yaml
 when: { fn: isIsoDate, args: [ { var: data.dateOfBirth } ] }
@@ -547,7 +550,7 @@ store them immutably and never edit one. A bundle contains the server manifest: 
 backends and never served to a browser.
 
 **12.5 MUST NOT** edit a generated file: a derived ruleset (`rulecheck derive`), a fixture or a
-bundle under `conformance/`, or a client manifest. Change the source and regenerate.
+bundle of the conformance suite, or a client manifest. Change the source and regenerate.
 
 **12.6 SHOULD** retire a rule in the ruleset that defines it, by removing it in a major version, or
 by `enabled: false` in an override where the parent marked it `open`. Set `metadata.status` to

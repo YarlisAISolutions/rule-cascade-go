@@ -3,7 +3,7 @@
 Rule Cascade does not replace an OpenAPI description. The description says what an API accepts;
 a ruleset says which business rules apply to it. The two are connected in three ways, and the
 evaluation API of Rule Cascade is itself described in OpenAPI 3.1
-([`spec/v1/rule-evaluation.openapi.yaml`](../spec/v1/rule-evaluation.openapi.yaml)).
+([the evaluation API](../spec/v1/rule-evaluation.openapi.yaml)).
 
 1. [Entities reference component schemas](#1-entities-reference-component-schemas): every path a
    rule mentions is checked against the schema when the ruleset is loaded.
@@ -83,7 +83,7 @@ bindings:
         approve: approveTransfer
 ```
 
-`rulecheck check` compares the two (`binding_problems` in `tools/rulecheck.py`) and reports
+`rcas check` compares the two and reports
 `BINDING_MISMATCH` when:
 
 - the OpenAPI document is not found;
@@ -253,9 +253,10 @@ number in use, including the numbers of rules that no longer exist.
 
 A derived ruleset is regenerated, never edited, so its golden tests live in a file of their own and
 are attached on every derivation with `--tests`. The file is a YAML or JSON list of tests in the
-form of the `tests` section of a ruleset. The two examples in
-[`examples/derived`](../examples/derived) are produced this way:
+form of the `tests` section of a ruleset. The two
+[derived examples](../examples/derived) are produced this way:
 
+<!-- site: repository only -->
 ```sh
 rcas derive examples/catalog/onboarding.openapi.yaml --schema Customer \
     --id acme.generated.customer --scope organization:acme,project:customer-portal \
@@ -269,9 +270,25 @@ rcas derive examples/contracts/payments.openapi.yaml --schema Transfer \
 
 rcas check examples/derived/*.ruleset.yaml
 ```
+<!-- site: end -->
+<!-- site: public only
+```sh
+rcas derive onboarding.openapi.yaml --schema Customer \
+    --id acme.generated.customer --scope organization:acme,project:customer-portal \
+    --tests onboarding-customer.tests.yaml \
+    -o onboarding-customer.ruleset.yaml
+
+rcas derive payments.openapi.yaml --schema Transfer \
+    --id acme.generated.transfer --scope organization:acme,project:payments-hub \
+    --tests payments-transfer.tests.yaml \
+    -o payments-transfer.ruleset.yaml
+
+rcas check onboarding-customer.ruleset.yaml payments-transfer.ruleset.yaml
+```
+-->
 
 Adding `--check` to a `derive` command turns it into a test that the committed file is up to date
-with the OpenAPI description; `tools/tests/test_openapi_rules.py` runs it for both examples.
+with the OpenAPI description; a unit test runs it for both examples in CI.
 
 ### Using the baseline
 
@@ -325,9 +342,9 @@ and derive them, and write by hand the rules that need judgement.
 
 ## The evaluation API is OpenAPI too
 
-[`spec/v1/rule-evaluation.openapi.yaml`](../spec/v1/rule-evaluation.openapi.yaml) describes the
+[The evaluation API description](../spec/v1/rule-evaluation.openapi.yaml) describes the
 HTTP interface of a rule server in OpenAPI 3.1: listing rulesets, fetching a manifest or a bundle,
 explaining a rule and evaluating a request (`POST /evaluations`). Its component schemas
 (`EvaluationRequest`, `EvaluationResult`, `Finding`, `Resolution`) are the wire form of
 specification section 8, and domain APIs reference them, as the example descriptions do for their
-422 responses. `tools/lint_specs.py` validates this file and the example descriptions as OpenAPI 3.1.
+422 responses. CI validates it and the example descriptions as OpenAPI 3.1.

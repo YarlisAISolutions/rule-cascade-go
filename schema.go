@@ -47,8 +47,15 @@ type schemaError struct {
 type validator struct {
 	root   *Object
 	errors []schemaError
-	broken *error // why a pattern of the schema could not be applied, shared with every probe
+	broken *error            // why a pattern of the schema could not be applied, shared with every probe
+	known  map[probeKey]bool // whether an object satisfies a schema, shared with every probe
 }
+
+// probeKey names one object of the document checked against one schema. Whether an object
+// satisfies a schema does not depend on where it sits, so each answer is worked out once: without
+// this, an invalid expression nested n deep is checked against every branch of Expr at every
+// level, which takes time exponential in n.
+type probeKey struct{ schema, instance *Object }
 
 func (v *validator) fail(path []string, format string, args ...any) {
 	v.errors = append(v.errors, schemaError{path, fmt.Sprintf(format, args...)})
@@ -56,9 +63,21 @@ func (v *validator) fail(path []string, format string, args ...any) {
 
 // valid reports whether an instance satisfies a schema, without recording why not.
 func (v *validator) valid(schema, instance any) bool {
-	probe := &validator{root: v.root, broken: v.broken}
+	s, isSchema := schema.(*Object)
+	x, isObject := instance.(*Object)
+	key := probeKey{s, x}
+	if isSchema && isObject {
+		if answer, seen := v.known[key]; seen {
+			return answer
+		}
+	}
+	probe := &validator{root: v.root, broken: v.broken, known: v.known}
 	probe.check(schema, instance, nil)
-	return len(probe.errors) == 0
+	answer := len(probe.errors) == 0
+	if isSchema && isObject {
+		v.known[key] = answer
+	}
+	return answer
 }
 
 func hasType(name string, instance any) bool {
@@ -240,7 +259,7 @@ func (v *validator) checkObject(s, x *Object, path []string, child func(string) 
 
 // schemaProblems validates a document against the ruleset schema.
 func schemaProblems(doc any) []Problem {
-	v := &validator{root: ruleSetSchema(), broken: new(error)}
+	v := &validator{root: ruleSetSchema(), broken: new(error), known: map[probeKey]bool{}}
 	v.check(v.root, doc, nil)
 	if *v.broken != nil {
 		return []Problem{{Code: "SCHEMA_INVALID", Message: "<root>: the schema could not be applied: " + (*v.broken).Error()}}

@@ -1,6 +1,6 @@
-# Rule Cascade 1.0 Specification
+# Rule Cascade 1.1 Specification
 
-Status: draft (`1.0.0-alpha.10`). The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+Status: draft (`1.0.0-alpha.11`). The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 This document defines the behaviour every runtime must reproduce, in every programming language and
 on every operating system. The structure of a ruleset document is defined by
@@ -92,7 +92,7 @@ Every rule has `id`, `kind`, `target` and `operations`, and may have `triggers`,
 JSON Pointers are limited to segments of letters, digits, `_` and `-`, so a pointer `/a/b` and a
 variable path `data.a.b` always name the same location.
 
-## 4. Expressions (core profile 1.0)
+## 4. Expressions (core profile 1.1)
 
 An expression is one of:
 
@@ -184,9 +184,14 @@ runtime would have to guess at.
 | `filter` | list, predicate | List of the elements for which the predicate is `true` |
 | `daysBetween` | date, date | Whole calendar days from the first to the second, in UTC |
 | `yearsBetween` | date, date | Completed calendar years from the first to the second, the way ages are counted; negative when the second is earlier |
+| `isDate` | any | `true` when the value is a string that is a full-date the date operators accept, otherwise `false`, never an evaluation error for the value it is given. Since 1.1 |
+| `isDateTime` | any | `true` when the value is a string that is a date-time the date operators accept, otherwise `false`, never an evaluation error for the value it is given. Since 1.1 |
 | `x-<name>` | as declared | A custom operator (4.6) |
 
 Inside a collection operator `item` is the element of the innermost enclosing operator.
+
+An operator marked "Since 1.1" may be used only in a ruleset whose resolved `ruleCascade` is 1.1.0
+or later (`OPERATOR_NOT_IN_VERSION` at load time, section 5). Every other operator is in 1.0.
 
 Dates are RFC 3339 `full-date` (`2026-10-03`) or `date-time` with seconds and an offset
 (`2026-10-03T09:00:00Z`, `2026-10-03T09:00:00.5-04:00`), written with ASCII digits and upper-case
@@ -194,6 +199,13 @@ Dates are RFC 3339 `full-date` (`2026-10-03`) or `date-time` with seconds and an
 is taken. Anything else is an evaluation error: a date that does not exist, an hour above 23, a
 minute or second above 59 (leap seconds included), an offset beyond `23:59`, or a UTC date outside
 the years 0001 to 9999.
+
+`isDate` and `isDateTime` test exactly these rules, so a rule can check a date before another rule
+uses it: `isDate` is `true` for `2024-02-29` and `false` for `2023-02-29`, `"2026-10-03 "`,
+`2026-10-03T09:00:00Z` and `null`; `isDateTime` is `true` for `2026-10-03T09:00:00Z` and `false` for
+`2026-10-03`, for `2026-10-03T24:00:00Z` and for `0001-01-01T00:00:00+01:00`, whose UTC date is in the
+year 0000. When `isDate` or `isDateTime` is `true` for a value, `daysBetween` and `yearsBetween`
+accept it.
 
 ### 4.4 Portable patterns
 
@@ -320,16 +332,23 @@ size of an HTTP request body) before it reaches the engine.
 Loading a ruleset `R` with a registry of documents MUST perform these steps and MUST fail with the
 stated code. A runtime MUST NOT serve a ruleset that failed to load.
 
-1. Validate `R` against the schema: `SCHEMA_INVALID`.
+1. Validate `R` against the schema: `SCHEMA_INVALID`; the schema accepts only a `ruleCascade` of the
+   form `1.<minor>.<patch>`. `R`'s `ruleCascade` names a minor version newer than the runtime
+   implements: `VERSION_UNSUPPORTED` (section 10).
 2. If `R` extends a parent `P` (at most one):
    - `P` is not in the registry: `EXTENDS_NOT_FOUND`;
-   - `P` is invalid: `SCHEMA_INVALID`;
+   - `P` is invalid: `SCHEMA_INVALID`; `P` names a version newer than the runtime implements:
+     `VERSION_UNSUPPORTED`;
    - `P`'s version does not satisfy the range: `EXTENDS_VERSION_MISMATCH`. `1.2.0` matches exactly;
      `^1.2.0` matches the same major version at `1.2.0` or later;
    - `P` extends `R`, directly or not: `EXTENDS_CYCLE`;
    - a `checksum` pin is given and differs from `P`'s checksum: `EXTENDS_CHECKSUM_MISMATCH`;
    - `R`'s scope does not start with `P`'s scope followed by at least one more level: `SCOPE_NOT_NARROWER`.
    - `R` starts from `P`'s resolved params, rules, entities, types, functions, operators and messages.
+   - When `P`'s resolved `ruleCascade` has a later minor version than `R`'s, the resolved
+     `ruleCascade` is `P`'s; otherwise it is `R`'s, as written. So a ruleset that inherits rules
+     written for 1.1 is a 1.1 ruleset, and patch versions never change the resolved one or the
+     checksum.
 3. Add `R`'s params. Redeclaring an inherited param: `PARAM_REDEFINED`. A default that does not
    match its type: `PARAM_TYPE_MISMATCH`.
 4. Merge `R`'s entities over the inherited ones, member by member. `fieldTypes` are merged pointer
@@ -359,6 +378,7 @@ stated code. A runtime MUST NOT serve a ruleset that failed to load.
 | `FUNCTION_ARITY` | A call passes the wrong number of arguments |
 | `FUNCTION_RECURSIVE` | A function calls itself, directly or indirectly |
 | `OPERATOR_UNDECLARED` | An `x-*` operator is used but not declared under `operators` |
+| `OPERATOR_NOT_IN_VERSION` | An operator is used, in a rule or a function body, that is newer than the resolved `ruleCascade` (4.3). Inherited rules are checked against the resolved value too, so a 1.0 parent that uses a 1.1 operator loads under a 1.1 child, and not on its own |
 | `ORIGINAL_ON_CREATE` | A rule that applies to `create` reads `original.*` |
 | `MESSAGE_MISSING` | A finding's message key is absent from the default locale |
 | `MESSAGE_ARG_MISSING` | A message placeholder has no matching `finding.args` entry |
@@ -418,14 +438,16 @@ A **bundle** is the compiled, portable form of a ruleset:
 A bundle is plain JSON. A runtime that reads a bundle MUST reject a `ruleCascadeBundle` whose major
 version it does not implement (`BUNDLE_UNSUPPORTED`), MUST reject one without a `server` and a
 `client` manifest that each have `id`, `version`, `checksum`, `rules` and their own name as
-`channel` (`BUNDLE_INVALID`), and
-otherwise trusts it: the compiler has already run every check of section 5. In a manifest that
-passes these checks, an absent `params`, `fieldTypes`, `functions` or `messages` is empty, an
-absent `conflictPolicy` is `fail` and an absent `defaultLocale` is `en`.
+`channel` (`BUNDLE_INVALID`), MUST then reject one with a manifest whose `ruleCascade` it does not
+implement (`VERSION_UNSUPPORTED`, section 10), and otherwise trusts it: the compiler has already run
+every check of section 5. In a manifest that passes these checks, an absent `ruleCascade` is
+`1.0.0` (a `null` one is not a version), an absent `params`, `fieldTypes`, `functions` or
+`messages` is empty, an absent `conflictPolicy` is `fail` and an absent `defaultLocale` is `en`.
 
 A runtime can also read **one manifest** on its own, which is how a browser or a mobile app
 receives rules. The manifest must have `id`, `version`, `checksum`, `rules` and a `channel` of
-`server` or `client` (`MANIFEST_INVALID`). A ruleset read this way has that one channel: a client
+`server` or `client` (`MANIFEST_INVALID`), and a `ruleCascade` the runtime implements
+(`VERSION_UNSUPPORTED`; absent is `1.0.0`). A ruleset read this way has that one channel: a client
 manifest cannot be evaluated as the server. Bundles are how a ruleset reaches a runtime that has no
 compiler, and how one compilation is guaranteed to be evaluated identically everywhere. A host
 SHOULD treat bundles like any other deployable artefact: build them in CI, store them immutably and
@@ -533,9 +555,21 @@ take `actor` from its own authentication, never from the caller's payload.
 
 ## 10. Versioning
 
-- `ruleCascade` is the version of this specification. Minor versions only add. A runtime MUST
-  reject a document whose major version it does not implement.
-- `ruleCascadeBundle` is the version of the bundle format, with the same rule.
+- `ruleCascade` is the version of this specification. Minor versions only add. A runtime
+  implements a version when it has the same major version and a minor version that is the same or
+  lower than the runtime's own: a 1.1 runtime implements `1.0.0`, `1.0.7` and `1.1.0`, not `1.2.0`
+  or `2.0.0`. A version is three whole numbers in ASCII digits, compared as numbers of any size.
+  A document of another major version, or whose `ruleCascade` is not a version, is
+  `SCHEMA_INVALID`; one of a later minor version is `VERSION_UNSUPPORTED`. A bundle's manifest, or a
+  single manifest, whose `ruleCascade` the runtime does not implement or that is not a version is
+  `VERSION_UNSUPPORTED`. So a ruleset that needs a newer runtime fails when it is loaded or
+  deployed, never on each request.
+- A ruleset that uses an operator added in a minor version declares that version
+  (`ruleCascade: 1.1.0`), and the compiler copies the resolved version into every manifest. Raising
+  `ruleCascade` is a change consumers can observe: a runtime that does not implement the new version
+  refuses the bundle.
+- `ruleCascadeBundle` is the version of the bundle format. A runtime MUST reject one whose major
+  version it does not implement (`BUNDLE_UNSUPPORTED`, section 7).
 - `metadata.version` is the ruleset's own semantic version.
 - Operators belong to a profile. New operators arrive in a new profile; the meaning of an existing
   operator never changes.
@@ -551,7 +585,7 @@ There are two conformance levels.
 
 A runtime states the level it implements. An evaluator is a few hundred lines in most languages;
 that is what makes a new language cheap to add. Every conformance runner registers the custom
-operators described in [`conformance/README.md`](../../conformance/README.md).
+operators described in the [conformance suite](../../conformance/README.md).
 
 ## 12. Authoring in YAML
 
@@ -613,7 +647,7 @@ channel. A line that is not JSON includes one with `NaN`,
 `Infinity` or a number too large for a double.
 
 An engine's configuration is not part of a request. While a setting of the engine is not valid (for
-example a cache size in an environment variable, see `docs/environment-variables.md`), every command
+example a cache size in an environment variable, see [Environment variables](../../docs/environment-variables.md)), every command
 but `version` answers `LOAD_FAILED` with an empty `problems` list, after the request's members are
 checked and before a ruleset is looked up, a bundle is read or an expression is evaluated. The
 message names the setting and never repeats its value, which may be a secret put in the wrong place.

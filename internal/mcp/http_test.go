@@ -1,9 +1,13 @@
 package mcp
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,6 +116,12 @@ func TestHTTPGuards(t *testing.T) {
 	auth := map[string]string{"Authorization": "Bearer secret"}
 	if status, _ := post(t, h, ping, auth); status != 200 {
 		t.Errorf("token: %d", status)
+	}
+	// tokens are compared as digests: one of any other length is refused like a wrong one
+	for _, given := range []string{"Bearer ", "Bearer secre", "Bearer secrets", "Bearer " + strings.Repeat("secret", 40)} {
+		if status, _ := post(t, h, ping, map[string]string{"Authorization": given}); status != 401 {
+			t.Errorf("token %q: %d", given, status)
+		}
 	}
 	if status, _ := post(t, h, ping, map[string]string{"Authorization": "Bearer secret", "Origin": "https://evil.example"}); status != 403 {
 		t.Errorf("foreign origin: %d", status)
@@ -229,5 +239,84 @@ func TestLegacySSE(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 404 {
 		t.Errorf("a closed session: %d", w.Code)
+	}
+}
+
+// A client that trickles its body gets its answer and loses the connection once ReadTimeout passes,
+// whether the body was being read (408) or the answer never needed it (401 without the token):
+// net/http drains an unread body before it answers, so the deadline must cover that too.
+func TestSlowBodyTimesOut(t *testing.T) {
+	const timeout = 200 * time.Millisecond
+	srv := httptest.NewServer(testServer().Handler(HTTPOptions{ReadTimeout: timeout, Token: "secret"}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		name, auth string
+		want       int
+	}{{"read", "Authorization: Bearer secret\r\n", http.StatusRequestTimeout}, {"unread", "", http.StatusUnauthorized}} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			// closed on failure too: a handler stuck draining the body would otherwise keep srv.Close waiting
+			defer conn.Close()
+			start := time.Now()
+			fmt.Fprintf(conn, "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n%sContent-Length: 1000\r\n\r\n{\"jsonrpc\"", tc.auth)
+			// the client then sends nothing more, and keeps the connection open
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			reader := bufio.NewReader(conn)
+			res, err := http.ReadResponse(reader, nil)
+			if err != nil {
+				t.Fatalf("no answer: %v", err)
+			}
+			io.Copy(io.Discard, res.Body)
+			if res.StatusCode != tc.want {
+				t.Errorf("%s: status %d, want %d", tc.name, res.StatusCode, tc.want)
+			}
+			// the server closes the connection: the next read ends, well before the client's own 5 s
+			if _, err := reader.ReadByte(); err == nil {
+				t.Errorf("%s: the connection is still open", tc.name)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Errorf("%s: the connection was held %s, the read timeout is %s", tc.name, elapsed, timeout)
+			}
+		})
+	}
+}
+
+// The read deadline covers the body only: a stream opened by a POST outlives ReadTimeout.
+func TestStreamOutlivesReadTimeout(t *testing.T) {
+	srv := httptest.NewServer(testServer().Handler(HTTPOptions{ReadTimeout: 100 * time.Millisecond, KeepAlive: 50 * time.Millisecond}))
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/mcp", strings.NewReader(modernBody("subscriptions/listen", map[string]any{"notifications": map[string]any{}})))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range modernHeaders("subscriptions/listen", "") {
+		req.Header.Set(k, v)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	lines := make(chan string, 64)
+	go func() {
+		scanner := bufio.NewScanner(res.Body)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	// after 5 read timeouts the stream must still deliver keep-alive lines
+	time.Sleep(500 * time.Millisecond)
+	for len(lines) > 0 {
+		<-lines
+	}
+	select {
+	case _, open := <-lines:
+		if !open {
+			t.Fatal("the stream was closed when the read timeout passed")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no keep-alive line after the read timeout passed")
 	}
 }

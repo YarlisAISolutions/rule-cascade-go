@@ -67,24 +67,24 @@ interface sends it in `view`, and findings return it in `location`.
 | Bundle | `<ruleset id>.bundle.json`. The rule server loads `*.bundle.json` | `acme.payments.transfer.bundle.json` |
 | Golden tests of a derived ruleset | `<name>.tests.yaml`, next to the ruleset | `payments-transfer.tests.yaml` |
 | OpenAPI description | `<domain>.openapi.yaml` | `payments.openapi.yaml` |
-| Specification files | `<name>.schema.json`, `<name>.openapi.yaml`, under `spec/v<major>/` | `spec/v1/rule-cascade.schema.json` |
-| ADR | `docs/adr/NNNN-<decision>.md` | `0005-compile-once-bundles.md` |
+| Specification files | `<name>.schema.json`, `<name>.openapi.yaml`, one folder per major version (`v1`) | `rule-cascade.schema.json`, served at `https://rulescascade.com/schema/v1/rule-cascade.schema.json` |
+| ADR | `NNNN-<decision>.md`, with the other decision records | `0005-compile-once-bundles.md` |
 
 ## In the repository
 
 | Thing | Convention | Example |
 |---|---|---|
-| Repository and directories | kebab-case | `packages/typescript` |
+| Repository and directories | kebab-case | `backend-spring-boot` |
 | Document keys | `ruleCascade` in a ruleset and a manifest, `ruleCascadeBundle` in a bundle | `ruleCascade: 1.0.0` |
 | OpenAPI extension | `x-rule-cascade` | on the root and on each operation |
 | npm package | `@rules-cascade/<part>`, in the `rules-cascade` npm scope (not the GitHub organisation's) | `@rules-cascade/core`, `@rules-cascade/server` |
 | npm commands | `rule-cascade-<part>` | `rule-cascade-node`, `rule-cascade-server` |
 | Maven coordinates | `com.rulescascade:rules-cascade-<part>`, in the `com.rulescascade` namespace, verified on Maven Central by DNS on rulescascade.com | `com.rulescascade:rules-cascade-core` |
 | Java package | `com.rulescascade` | `com.rulescascade.RuleSet` |
-| Python distribution and package | `rcas`, imported as `rule_cascade` | `from rule_cascade import load` |
-| Go module | The vanity path on the documentation domain, served from the public mirror of `packages/go` | `rulescascade.com/go` |
-| Go package | `rulecascade`; the command lives in `cmd/rule-cascade` | `rulecascade.FromBundle` |
-| Command | `rcas`; release files `rule-cascade-<os>-<arch>`, with `.exe` on Windows | `rcas-linux-arm64` |
+| Python distribution and package | `rule-cascade`, imported as `rule_cascade` | `from rule_cascade import load` |
+| Go module | The vanity path on the documentation domain, served from the public mirror of the Go runtime | `rulescascade.com/go` |
+| Go package | `rulecascade`; the command lives in `rulescascade.com/go/cmd/rule-cascade` | `rulecascade.FromBundle` |
+| Command | `rcas`; release files `rcas-<os>-<arch>`, with `.exe` on Windows | `rcas-linux-arm64` |
 | WebAssembly module | `rcas.wasm` | |
 | Engine name, as the `version` command of the engine protocol reports it | `rule-cascade-<language>` | `rule-cascade-python`, `rule-cascade-typescript`, `rule-cascade-java`, `rule-cascade-go` |
 | Load error code, lint code, protocol error code | UPPER_SNAKE_CASE, identical in every runtime | `PARAM_LOOSENED`, `YAML_NOT_PORTABLE`, `BAD_REQUEST` |

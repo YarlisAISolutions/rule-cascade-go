@@ -5,7 +5,7 @@ description: Enforce Rule Cascade rules in TypeScript and JavaScript - Node.js s
 
 # Rule Cascade in TypeScript and JavaScript
 
-Packages: `@rules-cascade/core` (the engine, Node 20+ and browsers), `@rules-cascade/client`
+Packages: `@rules-cascade/core` (the engine, Node 22+ and browsers), `@rules-cascade/client`
 (fetches and caches manifests; `@rules-cascade/client/react` has `useRuleEvaluation`). Bundles come
 from `rcas compile --all` into `{{out}}/`. Never evaluate the YAML at run time and never copy a rule
 into code.

@@ -47,7 +47,7 @@ var languages = map[string]language{
 		"const result = rules.evaluate({ entity: 'Order', operation: 'create', data: { quantity: 3 } }, 'server');\n" +
 		"if (result.decision === 'deny') { /* return result.findings to the caller */ }\n" +
 		"```\n\nIn a browser, load the client manifest (`{{id}}.client.manifest.json`), never the bundle."},
-	"python": {"Python 3.10+", "pip install rule-cascade", "```python\n" +
+	"python": {"Python 3.11+", "pip install rule-cascade", "```python\n" +
 		"import json\n" +
 		"from rule_cascade import RuleSet\n\n" +
 		"# Once, at start-up.\n" +
@@ -66,7 +66,7 @@ var languages = map[string]language{
 		"EvaluationResult result = rules.evaluate(\n" +
 		"        EvaluationRequest.builder(\"Order\", \"create\").data(Map.of(\"quantity\", 3)).build(), Channel.SERVER);\n" +
 		"```"},
-	"go": {"Go 1.22+", "go get rulescascade.com/go", "```go\n" +
+	"go": {"Go 1.26+", "go get rulescascade.com/go", "```go\n" +
 		"import rulecascade \"rulescascade.com/go\"\n\n" +
 		"// Once, at start-up.\n" +
 		"data, err := os.ReadFile(\"{{out}}/{{id}}.bundle.json\")\n" +

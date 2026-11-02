@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs a WASI (preview 1) command module under Node.js 20 or later:
+// Runs a WASI (preview 1) command module under Node.js 22 or later:
 //
 //   node run.mjs <module.wasm> [arguments...]
 //

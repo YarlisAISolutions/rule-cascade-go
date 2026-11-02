@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -134,6 +135,20 @@ func envInt(name string, def int) (int, error) {
 	return n, nil
 }
 
+// envSeconds reads a positive whole number of seconds from the environment, or returns the
+// default. A value too large for a time.Duration is refused rather than left to overflow into a
+// negative duration, which Go reads as no timeout at all.
+func envSeconds(name string, def time.Duration) (time.Duration, error) {
+	n, err := envInt(name, int(def/time.Second))
+	if err != nil {
+		return 0, err
+	}
+	if int64(n) > int64(math.MaxInt64/time.Second) {
+		return 0, fmt.Errorf("%s is too large: at most %d seconds", name, int64(math.MaxInt64/time.Second))
+	}
+	return time.Duration(n) * time.Second, nil
+}
+
 // httpAddr completes the address of --http: the host defaults to 127.0.0.1, the port to $PORT
 // (set by Cloud Run and similar platforms), else 8765.
 func httpAddr(flag string) (string, error) {
@@ -170,6 +185,14 @@ func (c *cli) mcpHTTP(server *mcp.Server, flags map[string]string) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	readTimeout, err := envSeconds("RCAS_MCP_READ_TIMEOUT_SECONDS", mcp.DefaultReadTimeout)
+	if err != nil {
+		return c.fail(err)
+	}
+	idleTimeout, err := envSeconds("RCAS_MCP_IDLE_TIMEOUT_SECONDS", mcp.DefaultIdleTimeout)
+	if err != nil {
+		return c.fail(err)
+	}
 	var origins []string
 	for _, o := range strings.Split(flags["origins"], ",") {
 		if o = strings.TrimSpace(o); o != "" {
@@ -177,7 +200,7 @@ func (c *cli) mcpHTTP(server *mcp.Server, flags map[string]string) int {
 		}
 	}
 	opts := mcp.HTTPOptions{AllowedOrigins: origins, Token: os.Getenv("RCAS_MCP_TOKEN"), MaxBodyBytes: int64(maxBody),
-		SSE: flags["--no-sse"] == "", MaxSSESessions: maxSessions,
+		SSE: flags["--no-sse"] == "", MaxSSESessions: maxSessions, ReadTimeout: readTimeout,
 		Landing: fmt.Sprintf("Rule Cascade MCP server %s\n\nThis is a Model Context Protocol endpoint for AI agents, not a web page.\n"+
 			"  Streamable HTTP: POST %s\n  HTTP+SSE (deprecated): GET /sse\n\nAdd it to your agent: https://rulescascade.com/agents/mcp/\n", server.Version, mcp.DefaultPath)}
 	if opts.SSE == false {
@@ -187,7 +210,10 @@ func (c *cli) mcpHTTP(server *mcp.Server, flags map[string]string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	httpServer := &http.Server{Handler: server.Handler(opts), ReadHeaderTimeout: 10 * time.Second}
+	// No ReadTimeout or WriteTimeout on the server: they would cut the long-lived streams. The
+	// handler bounds each body read instead, and IdleTimeout closes idle keep-alive connections.
+	httpServer := &http.Server{Handler: server.Handler(opts), ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout: idleTimeout}
 	host := listener.Addr().String()
 	fmt.Fprintf(c.stderr, "%s mcp: serving http://%s%s", c.program, host, mcp.DefaultPath)
 	if opts.SSE {
@@ -497,7 +523,8 @@ func (c *cli) mcpServer(opts mcpOptions) *mcp.Server {
 			return c.workspace(args, opts.maxFiles)
 		}
 		projectMu.Lock()
-		return quiet, projectMu.Unlock, nil
+		// The caller runs the returned projectMu.Unlock when the tool call ends.
+		return quiet, projectMu.Unlock, nil // nosemgrep
 	}
 	add := func(t mcp.Tool) {
 		if hosted && localTools[t.Name] {
@@ -1328,7 +1355,8 @@ func (c *cli) mcpInstall(args []string) int {
 // command failed in a way the file writer can handle instead.
 func (c *cli) runClientCLI(client clients.Client, cmd []string, name, scope, dir string, force bool) bool {
 	run := func(args []string) (string, error) {
-		command := exec.Command(args[0], args[1:]...)
+		// args come from clients.CLIArgs (claude or codex), run without a shell.
+		command := exec.Command(args[0], args[1:]...) // nosemgrep
 		command.Dir = dir
 		out, err := command.CombinedOutput()
 		return string(out), err

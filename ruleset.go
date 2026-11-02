@@ -128,6 +128,9 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 	}
 	d := asObj(doc)
 	me := d.obj("metadata").str("id")
+	if problem := versionProblem(d.get("ruleCascade"), me); problem != nil {
+		return nil, problem
+	}
 	for _, id := range seen {
 		if id == me {
 			return nil, loadError("EXTENDS_CYCLE", "", "extends cycle through %s", me)
@@ -138,6 +141,7 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 	params, messages, entities := NewObject(), NewObject(), NewObject()
 	types, functions, operators := NewObject(), NewObject(), NewObject()
 	var rules []any
+	spec := d.str("ruleCascade")
 	for _, x := range d.list("extends") {
 		ext := asObj(x)
 		name := ext.str("ruleset")
@@ -151,6 +155,9 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 		if problems := schemaProblems(parentDoc); len(problems) > 0 {
 			return nil, &LoadError{problems}
 		}
+		if problem := versionProblem(asObj(parentDoc).get("ruleCascade"), name); problem != nil {
+			return nil, problem
+		}
 		parentVersion := asObj(parentDoc).obj("metadata").str("version")
 		if !VersionSatisfies(parentVersion, ext.str("version")) {
 			return nil, loadError("EXTENDS_VERSION_MISMATCH", "", "%s: parent %s is %s, need %s",
@@ -162,6 +169,9 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 		}
 		if pin, ok := ext.Get("checksum"); ok && pin != parent.get("checksum") {
 			return nil, loadError("EXTENDS_CHECKSUM_MISMATCH", "", "%s: parent %s checksum differs", me, name)
+		}
+		if minorOf(parent.str("ruleCascade")) > minorOf(spec) {
+			spec = parent.str("ruleCascade") // rules written for a later minor version need a runtime that has it
 		}
 		parentScope, scope := asObj(parentDoc).list("scope"), d.list("scope")
 		if len(scope) <= len(parentScope) || !equal(scope[:len(parentScope)], parentScope) {
@@ -294,7 +304,7 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 	}
 
 	resolved := NewObject()
-	resolved.Set("ruleCascade", d.get("ruleCascade"))
+	resolved.Set("ruleCascade", spec)
 	resolved.Set("id", me)
 	resolved.Set("version", d.obj("metadata").get("version"))
 	resolved.Set("scope", d.get("scope"))
@@ -490,6 +500,9 @@ func (l *loading) staticProblems(rs *Object) ([]Problem, error) {
 			} else if _, err := compilePattern(p); err != nil {
 				add("PATTERN_NOT_PORTABLE", rule, "%s: %v", where, err)
 			}
+		}
+		if since, ok := operatorSince[op]; ok && since > minorOf(rs.get("ruleCascade")) {
+			add("OPERATOR_NOT_IN_VERSION", rule, "%s: %s needs ruleCascade 1.%d.0 or later", where, op, since)
 		}
 		if strings.HasPrefix(op, "x-") && !operators.has(op) {
 			add("OPERATOR_UNDECLARED", rule, "%s: custom operator %s is not declared", where, op)
@@ -863,9 +876,20 @@ func usableManifest(mf *Object) bool {
 	return usable && (mf.get("channel") == "server" || mf.get("channel") == "client")
 }
 
+// manifestVersionProblem is VERSION_UNSUPPORTED when this runtime does not implement the
+// manifest's ruleCascade; an absent one is 1.0.0.
+func manifestVersionProblem(mf *Object, what string) *LoadError {
+	version, ok := mf.Get("ruleCascade")
+	if !ok {
+		version = "1.0.0"
+	}
+	return versionProblem(version, what)
+}
+
 // FromBundle reads a compiled bundle. No schema validation, inheritance or load checks run here:
 // the compiler already did them, which is what lets a runtime be a small evaluator. The error is
-// a *LoadError with code BUNDLE_UNSUPPORTED or BUNDLE_INVALID.
+// a *LoadError with code BUNDLE_UNSUPPORTED, BUNDLE_INVALID or, for a manifest whose ruleCascade
+// this runtime does not implement, VERSION_UNSUPPORTED.
 func FromBundle(bundle any) (*RuleSet, error) {
 	if err := patternCacheProblem(); err != nil {
 		return nil, fmt.Errorf("rulecascade: %w", err)
@@ -885,12 +909,17 @@ func FromBundle(bundle any) (*RuleSet, error) {
 		}
 		manifests.Set(channel, mf)
 	}
+	for _, channel := range []string{"server", "client"} { // the shape of both first, then the versions
+		if problem := manifestVersionProblem(manifests.obj(channel), "the "+channel+" manifest"); problem != nil {
+			return nil, problem
+		}
+	}
 	return newRuleSet(nil, manifests), nil
 }
 
 // FromManifest reads one manifest on its own, as a browser or a mobile app receives it. The
 // ruleset then has that one channel: a client manifest cannot be evaluated as the server. The
-// error is a *LoadError with code MANIFEST_INVALID.
+// error is a *LoadError with code MANIFEST_INVALID or VERSION_UNSUPPORTED.
 func FromManifest(manifest any) (*RuleSet, error) {
 	if err := patternCacheProblem(); err != nil {
 		return nil, fmt.Errorf("rulecascade: %w", err)
@@ -902,6 +931,9 @@ func FromManifest(manifest any) (*RuleSet, error) {
 	mf := asObj(m)
 	if !usableManifest(mf) {
 		return nil, loadError("MANIFEST_INVALID", "", "not a usable Rule Cascade manifest")
+	}
+	if problem := manifestVersionProblem(mf, "the manifest"); problem != nil {
+		return nil, problem
 	}
 	manifests := NewObject()
 	manifests.Set(mf.str("channel"), mf)

@@ -5,8 +5,8 @@ description: Enforce Rule Cascade rules in Go services and tools (net/http, chi,
 
 # Rule Cascade in Go
 
-Module: `go get rulescascade.com/go` (Go 1.22+, no dependencies beyond the standard library and
-`gopkg.in/yaml.v3`). Bundles come from `rcas compile --all` into `{{out}}/`. Never evaluate the YAML
+Module: `go get rulescascade.com/go` (Go 1.26+, no dependencies beyond the standard library and
+`go.yaml.in/yaml/v3`). Bundles come from `rcas compile --all` into `{{out}}/`. Never evaluate the YAML
 at run time and never copy a rule into code.
 
 ## Load once, evaluate per request

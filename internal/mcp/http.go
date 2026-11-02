@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -26,6 +27,13 @@ const (
 	DefaultMaxBodyBytes   = 4 << 20 // a request: rulesets and schemas sent inline fit easily
 	DefaultMaxSSESessions = 256     // open streams of the deprecated HTTP+SSE transport
 	DefaultKeepAlive      = 25 * time.Second
+	// DefaultReadTimeout bounds how long a client may take to send a request body, so a client
+	// that trickles a body cannot hold a connection open. Streams are not affected.
+	DefaultReadTimeout = 30 * time.Second
+	// DefaultIdleTimeout closes an idle keep-alive connection: longer than the idle timeout of
+	// common load balancers (60 s for AWS, 600 s for Google Cloud), so the server never closes a
+	// connection a load balancer is about to reuse. Without it Go never closes an idle connection.
+	DefaultIdleTimeout = 620 * time.Second
 )
 
 // HTTPOptions configures Handler.
@@ -46,6 +54,9 @@ type HTTPOptions struct {
 	MaxSSESessions int
 	// KeepAlive is the interval of comment lines on open streams (default DefaultKeepAlive).
 	KeepAlive time.Duration
+	// ReadTimeout is the longest a client may take to send a request body (default
+	// DefaultReadTimeout); a slower one is answered 408.
+	ReadTimeout time.Duration
 	// Landing is the plain text answered to GET / (nothing when empty).
 	Landing string
 }
@@ -63,6 +74,9 @@ func (o *HTTPOptions) defaults() {
 	if o.KeepAlive <= 0 {
 		o.KeepAlive = DefaultKeepAlive
 	}
+	if o.ReadTimeout <= 0 {
+		o.ReadTimeout = DefaultReadTimeout
+	}
 }
 
 // Handler serves the protocol over HTTP: Streamable HTTP at opts.Path for modern and legacy
@@ -72,6 +86,9 @@ func (o *HTTPOptions) defaults() {
 func (s *Server) Handler(opts HTTPOptions) http.Handler {
 	opts.defaults()
 	h := &httpServer{s: s, opts: opts, sessions: map[string]*sseSession{}}
+	if opts.Token != "" {
+		h.tokenDigest = sha256.Sum256([]byte(opts.Token))
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(opts.Path, h.guard(h.streamable))
 	if opts.SSE {
@@ -92,12 +109,32 @@ func (s *Server) Handler(opts HTTPOptions) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, opts.Landing)
 	})
-	return mux
+	return h.bodyDeadline(mux)
+}
+
+// bodyDeadline puts a read deadline of opts.ReadTimeout on every request that can carry a body,
+// before any handler runs. It has to cover the answers that never read the body too (401, 403,
+// 404, 405, 415): net/http drains up to 256 KiB of an unread body before it writes them, and
+// without a deadline a client that sends that body slowly holds the connection. readBody lifts
+// the deadline once a body has been read in full, so a long tool call or a stream is never bound
+// by it; on every other path it stays, and the connection is closed when it passes.
+func (h *httpServer) bodyDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+			http.NewResponseController(w).SetReadDeadline(time.Now().Add(h.opts.ReadTimeout))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type httpServer struct {
 	s    *Server
 	opts HTTPOptions
+
+	// tokenDigest is the SHA-256 of opts.Token: tokens are compared as digests, whose length is
+	// fixed, so a refusal takes as long whatever its length (ConstantTimeCompare returns at once
+	// for slices of different lengths).
+	tokenDigest [sha256.Size]byte
 
 	mu       sync.Mutex
 	sessions map[string]*sseSession
@@ -135,7 +172,8 @@ func (h *httpServer) guard(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if h.opts.Token != "" {
 			given := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-			if subtle.ConstantTimeCompare([]byte(given), []byte(h.opts.Token)) != 1 {
+			givenDigest := sha256.Sum256([]byte(given))
+			if subtle.ConstantTimeCompare(givenDigest[:], h.tokenDigest[:]) != 1 {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="rcas mcp"`)
 				writeJSON(w, http.StatusUnauthorized, response{JSONRPC: "2.0", Error: &rpcError{Code: InvalidRequest, Message: "a bearer token is required"}})
 				return
@@ -187,8 +225,21 @@ func (h *httpServer) readBody(w http.ResponseWriter, r *http.Request) ([]byte, b
 		writeJSON(w, http.StatusUnsupportedMediaType, response{JSONRPC: "2.0", Error: &rpcError{Code: InvalidRequest, Message: "Content-Type must be application/json"}})
 		return nil, false
 	}
+	// bodyDeadline set a read deadline before this handler ran. It is lifted only once the body is
+	// read in full: after a timeout it must stay, or net/http would drain the rest of the body
+	// without one when it closes the request.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, h.opts.MaxBodyBytes))
+	if err == nil {
+		http.NewResponseController(w).SetReadDeadline(time.Time{})
+	}
 	if err != nil {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			w.Header().Set("Connection", "close")
+			writeJSON(w, http.StatusRequestTimeout, response{JSONRPC: "2.0", Error: &rpcError{Code: InvalidRequest,
+				Message: fmt.Sprintf("the request body did not arrive within %s", h.opts.ReadTimeout)}})
+			return nil, false
+		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, response{JSONRPC: "2.0", Error: &rpcError{Code: InvalidRequest,

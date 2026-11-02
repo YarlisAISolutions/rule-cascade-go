@@ -203,6 +203,13 @@ func toDate(v any) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
+// isDate is isDate (dateTime false) and isDateTime (dateTime true): whether toDate accepts v in
+// that form. toDate takes a full-date of exactly 10 characters, and a date-time is longer.
+func isDate(v any, dateTime bool) bool {
+	s, ok := v.(string)
+	return ok && (len(s) > 10) == dateTime && try(func() { toDate(s) }) == nil
+}
+
 func dayNumber(t time.Time) int { return int(t.Unix() / 86400) }
 
 // wholeYears counts completed calendar years from a to b, the way ages are counted. It is negative
@@ -300,7 +307,7 @@ var arity = map[string]int{"not": 1, "exists": 1, "empty": 1, "len": 1, "lower":
 	"eq": 2, "ne": 2, "lt": 2, "lte": 2, "gt": 2, "gte": 2, "in": 2,
 	"add": 2, "sub": 2, "mul": 2, "div": 2, "mod": 2, "matches": 2, "startsWith": 2, "endsWith": 2,
 	"contains": 2, "all": 2, "some": 2, "none": 2, "sum": 2, "map": 2, "filter": 2, "daysBetween": 2,
-	"yearsBetween": 2}
+	"yearsBetween": 2, "isDate": 1, "isDateTime": 1}
 
 var arityRange = map[string][2]int{"round": {1, 2}, "substring": {2, 3}} // inclusive
 
@@ -672,6 +679,8 @@ func evAt(e any, s *scope, depth int) any {
 		return intNumber(dayNumber(to) - dayNumber(toDate(v[0])))
 	case "yearsBetween":
 		return intNumber(wholeYears(toDate(v[0]), toDate(v[1])))
+	case "isDate", "isDateTime":
+		return isDate(v[0], op == "isDateTime")
 	}
 	if strings.HasPrefix(op, "x-") {
 		return callCustom(op, v, s)

@@ -14,8 +14,8 @@ checks, checksum, manifests, bundle). It is a port of the Python reference imple
 the shared [conformance suite](../../conformance/README.md), in process and over the engine protocol,
 natively and as WebAssembly.
 
-Requires Go 1.22 or later. The library has no dependencies. The command depends on
-`gopkg.in/yaml.v3` to read YAML sources.
+Requires Go 1.26 or later. The library has no dependencies. The command depends on
+`go.yaml.in/yaml/v3` to read YAML sources.
 
 ## Library
 
@@ -77,7 +77,7 @@ that one channel: a client manifest cannot be evaluated as the server.
 ```go
 rules, err := rulecascade.FromManifest(manifest)
 if err != nil {
-	log.Fatal(err) // a *rulecascade.LoadError with code MANIFEST_INVALID
+	log.Fatal(err) // a *rulecascade.LoadError with code MANIFEST_INVALID or VERSION_UNSUPPORTED
 }
 fmt.Println(rules.Channels(), rules.MissingOperators(nil)) // check the operators at start-up
 // [client] [x-luhn]
@@ -137,8 +137,9 @@ if err != nil {
 `registry` maps ruleset ids to documents, for `extends`. `loader` returns the schema document an
 entity's `$ref` names; with a nil loader the checks that need the entity schemas (`PATH_UNKNOWN`,
 `SCHEMA_REF_UNRESOLVED`) are skipped. The ruleset schema is compiled into the package:
-`rule-cascade.schema.json` in this directory is a byte-identical copy of
-`spec/v1/rule-cascade.schema.json`, and a test fails when the two differ.
+`rule-cascade.schema.json` in this directory is a byte-identical copy of the specification's schema
+(`https://rulescascade.com/schema/v1/rule-cascade.schema.json`), and a test fails when the two
+differ.
 
 The snippets in this file are taken from the runnable examples in [`example_test.go`](example_test.go).
 
@@ -248,8 +249,8 @@ result, err := rules.Get().Evaluate(request, "server", nil)
 ```
 
 `ParseCron` and `(*Cron).Next` implement the cron syntax of
-[docs/caching.md](../../docs/caching.md#cron-syntax). `go test -run '^$' -bench EvaluateTransfer`
-measures evaluations per second ([docs/performance.md](../../docs/performance.md)).
+[Caching](../../docs/caching.md#cron-syntax). `go test -run '^$' -bench EvaluateTransfer`
+measures evaluations per second ([Performance](../../docs/performance.md)).
 
 ### Enforcing
 
@@ -295,7 +296,7 @@ dist/rcas version
 ```
 
 ```text
-rcas 1.0.0-alpha.10 (specification 1.0.0, bundle format 1.0.0)
+rcas 1.0.0-alpha.11 (specification 1.1.0, bundle format 1.0.0)
 ```
 
 | Command | Does |
@@ -312,7 +313,7 @@ Rulesets are YAML or JSON. Parents are looked up among the `*.ruleset.*` files i
 ruleset, and entity schemas are resolved relative to it.
 
 ```sh
-dist/rcas check ../../examples/contracts/*.ruleset.yaml ../../examples/catalog/*.ruleset.yaml
+dist/rcas check acme-org-base.ruleset.yaml payments-transfer.ruleset.yaml customer-onboarding.ruleset.yaml
 ```
 
 ```text
@@ -325,7 +326,7 @@ acme.onboarding.customer@1.0.0  sha256:5adaab0be3f3...  35 rules (31 client-safe
 ```
 
 ```sh
-dist/rcas compile ../../examples/contracts/payments-transfer.ruleset.yaml -o dist/transfer.bundle.json
+dist/rcas compile payments-transfer.ruleset.yaml -o dist/transfer.bundle.json
 dist/rcas manifest dist/transfer.bundle.json
 echo '{"entity": "Transfer", "operation": "create", "data": {"type": "domestic", "amount": -5}}' |
   dist/rcas evaluate --bundle dist/transfer.bundle.json
@@ -333,7 +334,7 @@ echo '{"entity": "Transfer", "operation": "create", "data": {"type": "domestic",
 
 `check` also verifies the OpenAPI bindings of a ruleset, reports every number with more than 15
 significant digits (`NUMBER_NOT_PORTABLE`), and runs the golden tests with the three conformance
-operators registered, as `tools/rulecheck.py check` does. When a ruleset needs a custom operator the
+operators registered, as the Python reference implementation does. When a ruleset needs a custom operator the
 command does not have, `check` prints a `NOTE`: the rules that use it fail closed here, so their
 golden tests belong in the test suite of the host that supplies the operator. `evaluate` exits with status 0
 whatever the decision; the decision is in the output.
@@ -342,7 +343,7 @@ whatever the decision; the decision is in the output.
 
 A ruleset is a JSON value, and YAML parsers do not agree on what an unquoted scalar means
 (specification section 12). The command reads every plain scalar by the YAML 1.2 core schema, so
-`no` and `2026-10-03` are strings and `012` is twelve. Like `tools/rulecheck.py`, it reports as
+`no` and `2026-10-03` are strings and `012` is twelve. Like the Python reference, it reports as
 `YAML_NOT_PORTABLE` every plain scalar from which a YAML 1.1 parser reads another value (`no`, `012`,
 `0o17`, `1e3`, `1_000`, `12:30`, `2026-10-03`, `-.5`, `<<` ...), and anchors, aliases, tags, merge
 keys, repeated keys, a second document and a byte order mark. `check` lists these problems with the
@@ -362,12 +363,12 @@ builds `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/am
 ## WebAssembly
 
 `dist/rcas.wasm` is the same command built with `GOOS=wasip1 GOARCH=wasm`. Any host with a WASI
-preview 1 runtime can run it. [`wasi/run.mjs`](wasi/run.mjs) runs it under Node.js 20 or later, with
+preview 1 runtime can run it. [`wasi/run.mjs`](wasi/run.mjs) runs it under Node.js 22 or later, with
 standard input, output and error connected and the host file system visible, so every command above
 works:
 
 ```sh
-node wasi/run.mjs dist/rcas.wasm check ../../examples/contracts/*.ruleset.yaml
+node wasi/run.mjs dist/rcas.wasm check *.ruleset.yaml
 echo '{"id":1,"command":"expression","expr":{"op":"round","args":[2.675,2]}}' |
   node wasi/run.mjs dist/rcas.wasm engine
 ```
@@ -413,7 +414,7 @@ printf '%s\n' '{"id":1,"command":"version"}' '{"id":2,"command":"expression","ex
 ```
 
 ```text
-{"id":1,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"1.0.0-alpha.10","ruleCascade":"1.0.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}}
+{"id":1,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"1.0.0-alpha.11","ruleCascade":"1.1.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}}
 {"id":2,"ok":true,"result":0.3}
 ```
 
@@ -441,12 +442,13 @@ library, or with a build of the command that registers them.
 go vet ./... && go test ./...
 ```
 
+<!-- site: repository only -->
 runs the whole conformance suite in process from `../../conformance`: the expression cases, the
 protocol cases, the published bundles with their golden tests, the compiler checks (including that
 each compiled bundle equals the published one), the evaluation corpus and the load errors. It also
 runs unit tests for the decimal arithmetic, canonical JSON, portable patterns, request checking and
 the YAML reader, which must read the example contracts and `conformance/sources` exactly as the
-published fixtures.
+published fixtures. Outside the repository the tests are skipped: they need the suite.
 
 The independent driver certifies the built engine over the protocol. From the repository root:
 
@@ -458,3 +460,10 @@ PYTHONPATH=packages/python/src python3 tools/rulecheck.py conformance \
 ```
 
 Each ends with `conformance: <n> cases, 0 failure(s)`.
+<!-- site: end -->
+<!-- site: public only
+runs the tests. They read the conformance suite of the Rule Cascade source, so outside it they are
+skipped. There they run the whole suite in process, with unit tests for the decimal arithmetic,
+canonical JSON, portable patterns, request checking and the YAML reader, and an independent driver
+certifies the built command and module over the engine protocol.
+-->

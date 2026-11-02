@@ -32,7 +32,7 @@ parent [`acme-org-base.ruleset.yaml`](../examples/contracts/acme-org-base.rulese
 rule and the members that carry its logic: `when`, `assert`, `severity` and whatever is special
 about it. The members every rule has (`kind`, `target`, `operations`, `triggers`, `finding`) are in
 the example file under the same `id`; a target, where one is shown, leaves out the place. A rule
-without a `kind` line is a validation rule. Three recipes marked **Variant** are not in the example
+without a `kind` line is a validation rule. Five recipes marked **Variant** are not in the example
 files and are shown in full; they were checked in a ruleset that extends the catalog.
 
 **Examples.** An example is a request line and, after `=>`, the result of the reference
@@ -52,6 +52,7 @@ Customer create | data: {"email": "maya(at)example.com", "backupEmail": "Maya@Ex
 | `Customer create` | The entity and the operation |
 | `data: {...}` | The base record below with these members replaced (a JSON Merge Patch: `null` removes a member) |
 | `actor`, `resolutions`, `view`, `trigger`, `locale`, `original` | The request members of the same name |
+| `ctx: {...}` | Members added to `ctx`, next to `ctx.now` |
 | `channel: client` | Evaluated against the client manifest. Otherwise the server manifest |
 | `ruleset: variants`, `ruleset: org` | Evaluated against the variants ruleset or against `acme.org.base`, not the ruleset of the entity |
 | `show: effects`, `show: commands` | The result also lists the effects or the commands |
@@ -81,7 +82,7 @@ To run a request of your own, write it to a file and give it to the command;
 `--conformance-operators` registers `x-luhn`:
 
 ```console
-$ rcas evaluate --bundle conformance/bundles/acme.onboarding.customer.bundle.json \
+$ rcas evaluate --bundle acme.onboarding.customer.bundle.json \
     --conformance-operators request.json
 ```
 
@@ -711,6 +712,38 @@ Customer create | data: {"dateOfBirth": "1990-02-30"}
 The last request has the shape of a date but names a day that does not exist. The date operators
 refuse it, so the two age rules fail closed. A request without `ctx.now` fails the same way.
 
+**Variant**: specification 1.1 adds `isDate`, which checks the whole date and not only its shape.
+In a ruleset that declares `ruleCascade: 1.1.0`, the three rules guard with it instead of the
+function `isIsoDate`:
+
+```yaml
+ruleCascade: 1.1.0
+# ...
+rules:
+- id: customer.date-of-birth.format
+  when: { op: exists, args: [ { var: data.dateOfBirth } ] }
+  assert: { op: isDate, args: [ { var: data.dateOfBirth } ] }
+  severity: error
+
+- id: customer.date-of-birth.minimum-age
+  when: { op: isDate, args: [ { var: data.dateOfBirth } ] }
+  # assert and severity as above; customer.date-of-birth.plausible guards the same way
+```
+
+```text
+Customer create | data: {"dateOfBirth": "1990-02-30"}
+=> deny  ONB-DAT-001 error blocking /dateOfBirth "Enter the date of birth as YYYY-MM-DD."
+Customer create | data: {"dateOfBirth": "12/04/1990"}
+=> deny  ONB-DAT-001 error blocking /dateOfBirth "Enter the date of birth as YYYY-MM-DD."
+```
+
+The user now sees the rule's message about the date instead of "This rule could not be evaluated."
+`isDateTime` does the same for a date-time. A ruleset that keeps `ruleCascade: 1.0.0` and uses
+`isDate` does not load (`OPERATOR_NOT_IN_VERSION`). A
+runtime refuses a ruleset for a later version than its own when it loads it (`VERSION_UNSUPPORTED`);
+runtimes up to 1.0.0-alpha.10 do not check yet, so upgrade every runtime that evaluates the ruleset
+first.
+
 ### List of scalars
 
 Size and "no blank entry". `coalesce` turns an absent list into an empty one for `len`; `none`
@@ -1238,6 +1271,42 @@ Customer create | data: {"annualIncome": null, "creditLimit": null} | ruleset: v
 => allow  effect state /creditLimit {"enabled": false} (customer.credit-limit.needs-income)
 ```
 
+**Variant**: disable a field by operation and by feature.
+
+`operations` chooses the operations; an expression cannot read the operation. A feature flag is a
+fact the host passes in `ctx`, for example `ctx: { features: { accountTypeChange: true } }`. A flag
+the host does not send reads as `null`, and `not` of `null` is an evaluation error, so give it a
+default with `coalesce`.
+
+```yaml
+- id: customer.account-type.fixed-after-sign-up
+  kind: state
+  title: The account type cannot be edited after sign-up unless the account-type-change feature is on
+  target: { entity: Customer, field: /accountType }
+  operations: [update]
+  triggers: [load]
+  when:
+    op: not
+    args:
+      - { op: coalesce, args: [ { var: ctx.features.accountTypeChange }, false ] }
+  effects:
+    - field: /accountType
+      set: { enabled: false }
+```
+
+```text
+Customer create | actor: {"id": "u-7", "roles": ["credit-manager"]} | ruleset: variants
+  | channel: client | trigger: load | show: effects
+=> allow
+Customer update | actor: {"id": "u-7", "roles": ["credit-manager"]} | ruleset: variants
+  | channel: client | trigger: load | show: effects
+=> allow  effect state /accountType {"enabled": false} (customer.account-type.fixed-after-sign-up)
+Customer update | actor: {"id": "u-7", "roles": ["credit-manager"]}
+  | ctx: {"features": {"accountTypeChange": true}} | ruleset: variants | channel: client
+  | trigger: load | show: effects
+=> allow
+```
+
 **A state rule guides the UI. It never protects data.** A caller that ignores the form is stopped
 only by a validation rule, so the catalog pairs the read-only state above with a rule on the server:
 
@@ -1550,6 +1619,8 @@ is `["home", "work"]`. Every result was returned by the Python, TypeScript, Java
 | **Dates** | | | |
 | `daysBetween` | `{ op: daysBetween, args: ["2026-10-03", "2026-12-25"] }` | `83` | Whole calendar days from the first to the second, in UTC |
 | `yearsBetween` | `{ op: yearsBetween, args: ["2008-10-04", "2026-10-03T12:00:00Z"] }` | `17` | Completed years, the way ages are counted |
+| `isDate` | `{ op: isDate, args: ["2023-02-29"] }` | `false` | `true` for a full-date the date operators accept; never an error. Since 1.1 |
+| `isDateTime` | `{ op: isDateTime, args: ["2026-10-03T09:00:00-04:00"] }` | `true` | The same for a date-time. Since 1.1 |
 | **Types** | | | |
 | `typeOf` | `{ op: typeOf, args: [{ op: list, args: [] }] }` | `"list"` | `null`, `boolean`, `number`, `string`, `list` or `object` |
 
