@@ -1,6 +1,6 @@
 # Rule Cascade 1.1 Specification
 
-Status: draft (`1.0.0-alpha.11`). The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+Status: draft (`1.0.0-alpha.12`). The words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
 This document defines the behaviour every runtime must reproduce, in every programming language and
 on every operating system. The structure of a ruleset document is defined by
@@ -128,6 +128,11 @@ runtime would have to guess at.
 4. A type error, a wrong argument count or an unknown operator is an **evaluation error**.
 5. Strings are sequences of Unicode code points. `len`, `substring` and `.` in a pattern count code
    points, never UTF-16 code units or bytes.
+6. A **lone surrogate** is a UTF-16 code unit from `D800` to `DFFF` that is not part of a pair: a
+   high one (`D800`–`DBFF`) not followed by a low one (`DC00`–`DFFF`), or a low one not preceded by
+   a high one. JSON can carry one as an escape (`"\ud800"`), but it is not a code point, and runtimes
+   would read it differently, so I-JSON (RFC 7493) forbids it. A request (section 8) or a ruleset
+   (section 5) whose strings, member names included, hold one is refused.
 
 ### 4.2 Numbers
 
@@ -333,7 +338,8 @@ Loading a ruleset `R` with a registry of documents MUST perform these steps and 
 stated code. A runtime MUST NOT serve a ruleset that failed to load.
 
 1. Validate `R` against the schema: `SCHEMA_INVALID`; the schema accepts only a `ruleCascade` of the
-   form `1.<minor>.<patch>`. `R`'s `ruleCascade` names a minor version newer than the runtime
+   form `1.<minor>.<patch>`, and a document whose strings or member names hold a lone surrogate (4.1)
+   is `SCHEMA_INVALID` too. `R`'s `ruleCascade` names a minor version newer than the runtime
    implements: `VERSION_UNSUPPORTED` (section 10).
 2. If `R` extends a parent `P` (at most one):
    - `P` is not in the registry: `EXTENDS_NOT_FOUND`;
@@ -470,7 +476,8 @@ A request has `entity`, `operation`, and optionally `data`, `original`, `actor`,
 | `view` | object whose `page`, `screen`, `section`, `component` are strings | every place |
 
 A request that does not have this shape, or whose `data`, `original`, `actor` or `ctx` is nested
-more than 64 deep (4.7), is refused before anything is evaluated; it is never half-evaluated.
+more than 64 deep (4.7), or that holds a lone surrogate (4.1) in a member listed here, as a value or a
+member name at any depth, is refused before anything is evaluated; it is never half-evaluated.
 Members not listed here are ignored.
 
 **Selection.** A rule takes part when all of these hold:
@@ -552,6 +559,16 @@ persisted the change and MUST de-duplicate on `idempotencyKey`.
 A client evaluation is advice for the user. A server evaluation is the decision. A host MUST
 evaluate on the server for every state-changing operation, whatever the client reported, and MUST
 take `actor` from its own authentication, never from the caller's payload.
+
+**The answer to a denied operation.** A runtime that offers a helper for the HTTP answer to a
+denied evaluation (`422`, RFC 9457 problem details with `type` `urn:rule-cascade:rule-violation`)
+builds it from the evaluation result and the ids of the rules on the client channel: the rules the
+client manifest contains (section 7). The `evaluation` it carries keeps only the findings and
+effects of those rules, in order. When a finding it leaves out was blocking, one finding is added
+after them: code `RULE-DENIED`, severity `error`, message `This operation is not allowed.`, no
+fields, `blocking: true`, status `open`, resolution `none`, and no `rule` or `source`. `detail`
+counts the blocking findings that remain. Without the ids, no rule is on the client channel. The
+server keeps the full result for its own logs.
 
 ## 10. Versioning
 

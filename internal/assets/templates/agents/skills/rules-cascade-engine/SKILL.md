@@ -29,7 +29,8 @@ or `npx -y @rules-cascade/cli`.
    or `"ok":false` with an `error` (a malformed request: answer 400). Add an `id` to match answers. Requests on one process are answered in
    order; use a pool of processes for parallelism.
 3. Then the same four steps as every runtime: refuse on `deny` with 422 problem details carrying the
-   result; persist after applying `compute` effects; run `commands` after the commit, once per
+   findings and effects of client-channel rules only (a server-only denial is one `RULE-DENIED`
+   finding with no rule); persist after applying `compute` effects; run `commands` after the commit, once per
    `idempotencyKey`.
 
 The protocol (specification section 13) and working clients in C#, Rust, PHP, Ruby, PowerShell and

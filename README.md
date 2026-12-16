@@ -5,7 +5,7 @@ The Rule Cascade runtime for Go, in three forms built from the same code:
 | Form | What it is | Where |
 |---|---|---|
 | Library | Package `rulecascade`. Standard library only | this directory |
-| Command | `rcas`, one static binary for Linux, macOS and Windows | `cmd/rule-cascade` |
+| Command | `rcas`, one static binary for Linux, macOS and Windows | `rulescascade.com/go/cmd/rcas` (also `cmd/rule-cascade`, its earlier name) |
 | WebAssembly | The same command as a WASI (preview 1) module that any language can run | `dist/rcas.wasm` |
 
 It implements both conformance levels of the [specification](../../spec/v1/SPECIFICATION.md):
@@ -150,6 +150,11 @@ Documents, bundles, manifests and requests are JSON values. `rulecascade.ParseJS
 members in the order they were written. Every function also accepts the usual Go forms:
 `map[string]any`, `float64`, `int` and anything `encoding/json` can marshal.
 
+Read request bodies and documents with `ParseJSON`, not `encoding/json`. Besides keeping numbers
+exact, it is the only way Go sees a lone UTF-16 surrogate (`"\ud800"`): `encoding/json` replaces it
+with U+FFFD, so a request holding one is accepted and evaluated, where every other runtime, and Go
+after `ParseJSON`, refuses it as malformed (specification 4.1 and 8, [ADR 0012](../../docs/adr/0012-lone-utf-16-surrogates-are-refused.md)).
+
 No result depends on the order of the members of an object. An `*Object` keeps it so that a manifest
 or a bundle comes out in the order it was written; the members of a `map[string]any` are taken in
 sorted order.
@@ -256,7 +261,8 @@ measures evaluations per second ([Performance](../../docs/performance.md)).
 
 `rules.Enforce(request, "server", nil)` returns an allowed result, or a `*RuleViolation` error for a
 denied one; `Problem()` is the HTTP answer (RFC 9457 problem details, status 422, the same in every
-Rule Cascade runtime). The `rulehttp` package does it as `net/http` middleware:
+Rule Cascade runtime). It shows only rules on the client channel: a denial by a server-only rule is one `RULE-DENIED`
+finding with no rule id; the error keeps the whole result for your logs. The `rulehttp` package does it as `net/http` middleware:
 
 ```go
 import "rulescascade.com/go/rulehttp"
@@ -296,7 +302,7 @@ dist/rcas version
 ```
 
 ```text
-rcas 1.0.0-alpha.11 (specification 1.1.0, bundle format 1.0.0)
+rcas 1.0.0-alpha.12 (specification 1.1.0, bundle format 1.0.0)
 ```
 
 | Command | Does |
@@ -414,7 +420,7 @@ printf '%s\n' '{"id":1,"command":"version"}' '{"id":2,"command":"expression","ex
 ```
 
 ```text
-{"id":1,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"1.0.0-alpha.11","ruleCascade":"1.1.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}}
+{"id":1,"ok":true,"result":{"engine":"rule-cascade-go","engineVersion":"1.0.0-alpha.12","ruleCascade":"1.1.0","bundle":"1.0.0","levels":["evaluator","compiler"],"operators":[]}}
 {"id":2,"ok":true,"result":0.3}
 ```
 

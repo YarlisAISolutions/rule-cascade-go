@@ -6,7 +6,7 @@ import (
 )
 
 // Version is the version of this runtime.
-const Version = "1.0.0-alpha.11"
+const Version = "1.0.0-alpha.12"
 
 // SpecVersion is the newest version of the Rule Cascade specification this runtime implements
 // (specification section 10), and BundleVersion the version of the bundle format it writes.

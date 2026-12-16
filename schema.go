@@ -222,16 +222,16 @@ func (v *validator) checkObject(s, x *Object, path []string, child func(string) 
 	}
 	properties, patterns := s.obj("properties"), s.obj("patternProperties")
 	var additional []string
-	for _, key := range x.keys {
+	for i, key := range x.keys {
 		known := false
 		if sub, ok := properties.Get(key); ok {
 			known = true
-			v.check(sub, x.vals[key], child(key))
+			v.check(sub, x.vals[i], child(key))
 		}
 		for _, pattern := range patterns.names() {
 			if v.matchesPattern(pattern, key) {
 				known = true
-				v.check(patterns.vals[pattern], x.vals[key], child(key))
+				v.check(patterns.value(pattern), x.vals[i], child(key))
 			}
 		}
 		if !known {
@@ -243,7 +243,7 @@ func (v *validator) checkObject(s, x *Object, path []string, child func(string) 
 			v.fail(path, "additional properties are not allowed (%s)", strings.Join(additional, ", "))
 		} else {
 			for _, key := range additional {
-				v.check(rest, x.vals[key], child(key))
+				v.check(rest, x.value(key), child(key))
 			}
 		}
 	}

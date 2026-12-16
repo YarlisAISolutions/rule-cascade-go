@@ -34,15 +34,15 @@ func (r *Result) Allowed() bool { return r.Decision == "allow" }
 
 // Finding is one violated rule (specification section 8.1).
 type Finding struct {
-	Rule         string   `json:"rule"`
+	Rule         string   `json:"rule,omitempty"` // empty only on the RULE-DENIED finding of a 422 answer
 	Code         string   `json:"code"`
 	Severity     string   `json:"severity"`
 	Message      string   `json:"message"`
 	Fields       []string `json:"fields"`
 	Blocking     bool     `json:"blocking"`
-	Status       string   `json:"status"`     // open, acknowledged or accepted
-	Resolution   string   `json:"resolution"` // none, acknowledge or accept-risk
-	Source       string   `json:"source"`
+	Status       string   `json:"status"`                 // open, acknowledged or accepted
+	Resolution   string   `json:"resolution"`             // none, acknowledge or accept-risk
+	Source       string   `json:"source,omitempty"`       // empty only on the RULE-DENIED finding of a 422 answer
 	Location     *Place   `json:"location,omitempty"`     // absent when the rule's target names no place
 	AcceptableBy []string `json:"acceptableBy,omitempty"` // the acceptance roles, when the rule lists any
 	Detail       string   `json:"detail,omitempty"`       // runtime-specific: why a rule could not be evaluated
@@ -109,7 +109,9 @@ func (r Result) jsonValue() *Object {
 
 func (f Finding) jsonValue() *Object {
 	o := NewObject()
-	o.Set("rule", f.Rule)
+	if f.Rule != "" { // absent only on the RULE-DENIED finding of a 422 answer
+		o.Set("rule", f.Rule)
+	}
 	o.Set("code", f.Code)
 	o.Set("severity", f.Severity)
 	o.Set("message", f.Message)
@@ -117,7 +119,9 @@ func (f Finding) jsonValue() *Object {
 	o.Set("blocking", f.Blocking)
 	o.Set("status", f.Status)
 	o.Set("resolution", f.Resolution)
-	o.Set("source", f.Source)
+	if f.Source != "" {
+		o.Set("source", f.Source)
+	}
 	if f.Location != nil {
 		place := NewObject()
 		for i, v := range []string{f.Location.Page, f.Location.Screen, f.Location.Section, f.Location.Component} {
@@ -296,6 +300,11 @@ func requestProblem(request any) string {
 		_, hasType := resolution.get("type").(string)
 		if !hasRule || !hasType || !isString(resolution.get("justification")) {
 			return "a resolution is an object with a string 'rule' and 'type' and an optional string 'justification'"
+		}
+	}
+	for _, key := range []string{"entity", "operation", "data", "original", "actor", "ctx", "resolutions", "trigger", "locale", "view"} {
+		if hasLoneSurrogate(r.get(key)) { // specification 4.1
+			return "'" + key + "' holds a lone UTF-16 surrogate"
 		}
 	}
 	return ""

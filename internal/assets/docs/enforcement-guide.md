@@ -354,17 +354,21 @@ The backend holds the decision. It does seven things, in this order.
    The host decides which operations exist. An entity the ruleset does not know, or an operation
    that no rule lists, selects no rule and evaluates to `allow` with no findings. Take both names
    from the `x-rule-cascade` tag of the route, never from the request.
-4. **On `deny`, return `422`** with RFC 9457 problem details that carry the whole evaluation result.
-   Change nothing.
+4. **On `deny`, return `422`** with RFC 9457 problem details that carry the evaluation the caller
+   may see. Change nothing.
    Every runtime builds this answer the same way (a conformance case checks it): `enforce`
    raises a rule-violation error whose `problem()` is the body, and the HTTP helpers send it.
+   The body shows only the findings and effects of rules on the client channel. A denial by a
+   server-only rule shows as one finding with code `RULE-DENIED`, no rule and no fields, so its id,
+   message and parameters never reach the browser. Log the error's full result on the server.
+   Building the answer yourself, pass the ruleset's client rules to the helper, as in the table.
 
    | Runtime | Enforce | The 422 answer | One-line integration |
    |---|---|---|---|
-   | TypeScript | `rules.enforce(request)` throws `RuleViolationError` | `error.problem()`, `problemDetails(result)` | `@rules-cascade/core/http`: `rulesMiddleware` (Express), `rulesPreHandler` (Fastify), `rulesErrorHandler` |
-   | Python | `rules.enforce(request, "server")` raises `RuleViolation` | `error.problem()`, `problem_details(result)` | `@enforce_rules(...)`; `rule_cascade.fastapi`, `.flask`, `.django` |
-   | Java | `rules.enforce(request)` throws `RuleViolationException` | `e.problem()`, `RuleViolationException.problemDetails(result)` | one `@ExceptionHandler`; `@EnforceRules` in the Spring Boot example |
-   | Go | `rules.Enforce(request, "server", nil)` returns `*RuleViolation` | `err.Problem()`, `ProblemDetails(result)` | `rulehttp.Enforce` middleware, `rulehttp.WriteError` |
+   | TypeScript | `rules.enforce(request)` throws `RuleViolationError` | `error.problem()`, `problemDetails(result, rules.clientRules())` | `@rules-cascade/core/http`: `rulesMiddleware` (Express), `rulesPreHandler` (Fastify), `rulesErrorHandler` |
+   | Python | `rules.enforce(request, "server")` raises `RuleViolation` | `error.problem()`, `problem_details(result, rules.client_rules())` | `@enforce_rules(...)`; `rule_cascade.fastapi`, `.flask`, `.django` |
+   | Java | `rules.enforce(request)` throws `RuleViolationException` | `e.problem()`, `RuleViolationException.problemDetails(result, rules.clientRules())` | one `@ExceptionHandler`; `@EnforceRules` in the Spring Boot example |
+   | Go | `rules.Enforce(request, "server", nil)` returns `*RuleViolation` | `err.Problem()`, `ProblemDetails(result, rules.ClientRules())` | `rulehttp.Enforce` middleware, `rulehttp.WriteError` |
 
 5. **On `allow`, apply the computed values and persist.** The result carries effects, not the
    computed record: write each `value` effect of the server evaluation into the record before you
@@ -429,8 +433,8 @@ run(result);
 return ResponseEntity.status(HttpStatus.CREATED).body(envelope(transfer, result));
 ```
 
-`ApiExceptionHandler` turns `RuleViolationException` into the `422` response: a `ProblemDetail` of
-type `urn:rule-cascade:rule-violation` with `result.toMap()` as its `evaluation` property. `run`
+`ApiExceptionHandler` turns `RuleViolationException` into the `422` response: its `problem()`, of
+type `urn:rule-cascade:rule-violation`, with the evaluation the caller may see as `evaluation`. `run`
 handles each command once per `idempotencyKey()`.
 
 Three things in the example are shortened and MUST be different in a service of your own. It reads
@@ -442,7 +446,7 @@ example passes no `ctx`; a ruleset that reads `ctx.now` needs
 #### Node.js and TypeScript
 
 ```ts
-import { computedValues, type JsonObject, type Resolution } from '@rules-cascade/core';
+import { computedValues, problemDetails, type JsonObject, type Resolution } from '@rules-cascade/core';
 
 type CreateBody = { transfer: JsonObject; resolutions?: Resolution[] };
 
@@ -462,8 +466,7 @@ export async function createTransfer(body: CreateBody, caller: Caller) {
   log.info({ ruleset, version, checksum, decision, findings, actor: caller.id });
 
   if (decision === 'deny') {
-    const problem = { type: 'urn:rule-cascade:rule-violation', title: 'Business rule violation' };
-    return { status: 422, body: { ...problem, status: 422, evaluation: result } };
+    return { status: 422, body: problemDetails(result, rules.clientRules()) };  // no server-only rule in it
   }
   for (const [pointer, value] of Object.entries(computedValues(result))) {
     if (pointer.lastIndexOf('/') === 0) transfer[pointer.slice(1)] = value;   // such as /fee
@@ -495,8 +498,7 @@ def create_transfer(body, caller):
              [f"{f['code']}:{f['status']}" for f in result["findings"]], caller["id"])
 
     if result["decision"] == "deny":
-        return 422, {"type": "urn:rule-cascade:rule-violation", "title": "Business rule violation",
-                     "status": 422, "evaluation": result}
+        return 422, problem_details(result, rules.client_rules())  # no server-only rule in it
     for effect in result["effects"]:
         if effect["type"] == "value" and effect["field"].rfind("/") == 0:
             transfer[effect["field"][1:]] = effect["value"]         # such as /fee
@@ -532,8 +534,7 @@ func createTransfer(transfer map[string]any, resolutions []any, caller Caller) (
 		result.Version, result.Checksum, result.Decision, len(result.Findings), caller.ID)
 
 	if !result.Allowed() {
-		return 422, map[string]any{"type": "urn:rule-cascade:rule-violation",
-			"title": "Business rule violation", "status": 422, "evaluation": result}
+		return 422, rulecascade.ProblemDetails(result, rules.ClientRules()) // no server-only rule in it
 	}
 	for _, effect := range result.Effects {
 		if effect.Type == "value" && strings.LastIndex(effect.Field, "/") == 0 {
@@ -692,8 +693,9 @@ manifest, and draws the result.
    - `none`: the user has to change the data.
 8. **Send the resolutions with the submit, and draw the server's findings the same way.** The body
    of a `422` carries an evaluation result with the same finding objects, so the code of item 6
-   draws them. They can include findings of server-only rules the UI has never seen. A success
-   response carries the non-blocking findings.
+   draws them. Findings of server-only rules are not in it: a denial by one shows as one finding
+   with code `RULE-DENIED` and no fields, which belongs in the summary. A success response carries
+   the non-blocking findings.
 9. **Refresh the manifest when the checksum differs.** Every evaluation result names the checksum
    of the ruleset that produced it. When a response of the server names another checksum than the
    manifest in use, fetch the manifest again.

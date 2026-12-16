@@ -83,7 +83,7 @@ interface sends it in `view`, and findings return it in `location`.
 | Java package | `com.rulescascade` | `com.rulescascade.RuleSet` |
 | Python distribution and package | `rule-cascade`, imported as `rule_cascade` | `from rule_cascade import load` |
 | Go module | The vanity path on the documentation domain, served from the public mirror of the Go runtime | `rulescascade.com/go` |
-| Go package | `rulecascade`; the command lives in `rulescascade.com/go/cmd/rule-cascade` | `rulecascade.FromBundle` |
+| Go package | `rulecascade`; the command lives in `rulescascade.com/go/cmd/rcas` (also `cmd/rule-cascade`, its earlier name) | `rulecascade.FromBundle` |
 | Command | `rcas`; release files `rcas-<os>-<arch>`, with `.exe` on Windows | `rcas-linux-arm64` |
 | WebAssembly module | `rcas.wasm` | |
 | Engine name, as the `version` command of the engine protocol reports it | `rule-cascade-<language>` | `rule-cascade-python`, `rule-cascade-typescript`, `rule-cascade-java`, `rule-cascade-go` |

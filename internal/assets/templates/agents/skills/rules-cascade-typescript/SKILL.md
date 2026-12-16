@@ -40,9 +40,10 @@ state-changing handler follows the same four steps:
    `operation` is `create`, `update`, `delete`, `read` or a custom name from the ruleset; `original`
    is the stored entity for updates; `actor` comes from authentication (`{ id, roles }`), never from a
    header the caller controls. A `RequestError` means a malformed request: answer 400.
-2. **Refuse on deny**: when `result.decision !== 'allow'`, answer **422** with RFC 9457 problem
-   details (`type: 'urn:rule-cascade:rule-violation'`) and put `result` in the body, so clients can
-   map `findings[].fields` to inputs. Do not translate findings into your own error format by hand.
+2. **Refuse on deny**: when `result.decision !== 'allow'`, answer **422** with
+   `problemDetails(result, rules.clientRules())` (or `error.problem()` from `rules.enforce`), so
+   clients can map `findings[].fields` to inputs and no server-only rule reaches them. Do not
+   translate findings into your own error format by hand.
 3. **Persist**, after applying `compute` effects: for `effect.type === 'value'`, the server's value
    (a fee, a status) is the one stored.
 4. **Run `result.commands`** after the commit, at most once per `command.idempotencyKey` (an outbox

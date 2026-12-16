@@ -126,6 +126,9 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 	if problems := schemaProblems(doc); len(problems) > 0 {
 		return nil, &LoadError{problems}
 	}
+	if hasLoneSurrogate(doc) { // specification 4.1
+		return nil, loadError("SCHEMA_INVALID", "", "<root>: a string holds a lone UTF-16 surrogate")
+	}
 	d := asObj(doc)
 	me := d.obj("metadata").str("id")
 	if problem := versionProblem(d.get("ruleCascade"), me); problem != nil {
@@ -154,6 +157,9 @@ func (l *loading) resolve(doc any, seen []string) (*Object, error) {
 		}
 		if problems := schemaProblems(parentDoc); len(problems) > 0 {
 			return nil, &LoadError{problems}
+		}
+		if hasLoneSurrogate(parentDoc) {
+			return nil, loadError("SCHEMA_INVALID", "", "%s: a string holds a lone UTF-16 surrogate", name)
 		}
 		if problem := versionProblem(asObj(parentDoc).get("ruleCascade"), name); problem != nil {
 			return nil, problem

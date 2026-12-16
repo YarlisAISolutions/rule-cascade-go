@@ -244,7 +244,7 @@ func lookup(path string, vars map[string]any) any {
 		seg, rest, more = strings.Cut(rest, ".")
 		switch x := node.(type) {
 		case *Object:
-			node = x.vals[seg]
+			node = x.value(seg)
 		case []any:
 			i, err := strconv.Atoi(seg)
 			if !isDigits(seg) || err != nil || i >= len(x) {
@@ -371,11 +371,17 @@ func tooDeep(value any, limit int) bool {
 		if x == nil {
 			return false
 		}
-		x.each(func(_ string, v any) { members = append(members, v) })
+		members = x.vals // read only
 	case map[string]any:
-		for _, v := range x {
-			members = append(members, v)
+		if limit < 1 {
+			return true
 		}
+		for _, v := range x {
+			if tooDeep(v, limit-1) {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}

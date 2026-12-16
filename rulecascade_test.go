@@ -839,3 +839,43 @@ func TestLocaleChainBound(t *testing.T) {
 		}
 	}
 }
+
+// A lone surrogate survives ParseJSON and Marshal as its escape, a pair is one character, and a
+// request holding a lone one is refused, from JSON or from a Go map (specification 4.1, RCS-11).
+func TestLoneSurrogates(t *testing.T) {
+	for _, c := range []struct{ in, out string }{
+		{`"a\ud800b"`, `"a\ud800b"`},
+		{`"\uDC00"`, `"\udc00"`},
+		{`"\ude00\ud83d"`, `"\ude00\ud83d"`},
+		{`"😀"`, "\"\U0001F600\""},
+		{`"\\ud800"`, `"\\ud800"`},
+		{`{"\ud800":1}`, `{"\ud800":1}`},
+	} {
+		v, err := ParseJSON([]byte(c.in))
+		if err != nil {
+			t.Fatalf("%s: %v", c.in, err)
+		}
+		if out, _ := Marshal(v); string(out) != c.out {
+			t.Errorf("%s: Marshal = %s, want %s", c.in, out, c.out)
+		}
+	}
+	if hasLoneSurrogate("\U0001F600") || !hasLoneSurrogate([]any{map[string]any{"\xed\xa0\x80": 1}}) {
+		t.Error("hasLoneSurrogate")
+	}
+	rs, err := FromManifest(mustParse(t, `{"id":"m","version":"1.0.0","checksum":"sha256:1","channel":"server","rules":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var malformed *RequestError
+	for _, request := range []any{
+		mustParse(t, `{"entity":"Thing","operation":"create","data":{"name":"\ud800"}}`),
+		map[string]any{"entity": "Thing", "operation": "create", "ctx": map[string]any{"\xed\xb0\x80": true}},
+	} {
+		if _, err := rs.Evaluate(request, "server", nil); !errors.As(err, &malformed) || !strings.Contains(malformed.Message, "lone UTF-16 surrogate") {
+			t.Errorf("%v: %v", request, err)
+		}
+	}
+	if _, err := rs.Evaluate(mustParse(t, `{"entity":"Thing","operation":"create","data":{"name":"😀"}}`), "server", nil); err != nil {
+		t.Errorf("a pair: %v", err)
+	}
+}

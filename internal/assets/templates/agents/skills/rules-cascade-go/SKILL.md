@@ -38,9 +38,12 @@ state-changing handler follows four steps:
 
 1. **Evaluate on the server** with `map[string]any{"entity", "operation", "data", "original", "actor", "resolutions"}`.
    The actor comes from authentication middleware, never from a header the caller controls. Decode
-   request bodies with `rulecascade.ParseJSON` (or `json.Decoder.UseNumber()`) so numbers stay exact.
-2. **Refuse on deny** with **422** `application/problem+json` (`type: urn:rule-cascade:rule-violation`)
-   carrying the result; for gRPC, `codes.FailedPrecondition` with the findings in the details.
+   request bodies with `rulecascade.ParseJSON`: numbers stay exact, and a lone UTF-16 surrogate is
+   refused as in every other runtime (`encoding/json`, even with `UseNumber()`, turns it into U+FFFD
+   and the request is accepted).
+2. **Refuse on deny** with **422** `application/problem+json`: `rulecascade.ProblemDetails(result,
+   rules.ClientRules())`, or `err.Problem()` from `rules.Enforce`, so no server-only rule reaches the
+   caller; for gRPC, `codes.FailedPrecondition` with those findings in the details.
 3. **Persist**, after applying `compute` effects (`Type == "value"`): the server's value is stored.
 4. **Run `result.Commands`** after the commit, once per `IdempotencyKey` (an outbox table, or a
    broker with deduplication).

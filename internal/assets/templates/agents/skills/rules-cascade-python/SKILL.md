@@ -42,9 +42,9 @@ state-changing endpoint follows four steps:
 
 1. **Evaluate on the server** with `{"entity", "operation", "data", "original", "actor", "resolutions"}`;
    `actor` comes from authentication (`{"id", "roles"}`), never from a field the caller sends.
-2. **Refuse on deny** with **422** problem details (`application/problem+json`,
-   `type: "urn:rule-cascade:rule-violation"`) that include the result, so clients can map
-   `findings[].fields` to inputs.
+2. **Refuse on deny** with **422** problem details (`application/problem+json`):
+   `problem_details(result, rules.client_rules())`, or `error.problem()` from `rules.enforce`, so
+   clients can map `findings[].fields` to inputs and no server-only rule reaches them.
 3. **Persist**, after applying `compute` effects (`effect["type"] == "value"`): the server's value is stored.
 4. **Run `result["commands"]`** after the commit, once per `idempotencyKey` (an outbox table, or a
    task queue with deduplication).

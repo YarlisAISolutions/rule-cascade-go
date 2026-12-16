@@ -62,3 +62,24 @@ func BenchmarkEvaluateTransfer(b *testing.B) {
 		b.Log(findings)
 	}
 }
+
+// BenchmarkLoadTransferBundle measures reading the payments bundle and building a RuleSet from it,
+// the work a service does at start-up and on every reload. B/op is what one loaded copy allocates:
+//
+//	go test -run '^$' -bench LoadTransferBundle -benchmem
+func BenchmarkLoadTransferBundle(b *testing.B) {
+	data, err := os.ReadFile("../../conformance/bundles/acme.payments.transfer.bundle.json")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		bundle, err := ParseJSON(data)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := FromBundle(bundle); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -84,7 +84,7 @@ func appendCanonical(b []byte, v any) []byte {
 			if i > 0 {
 				b = append(b, ',')
 			}
-			b = appendCanonical(append(appendString(b, k), ':'), x.vals[k])
+			b = appendCanonical(append(appendString(b, k), ':'), x.value(k))
 		}
 		return append(b, '}')
 	}
@@ -197,9 +197,9 @@ func equal(a, b any) bool {
 		if !ok || x.Len() != y.Len() {
 			return false
 		}
-		for _, k := range x.names() {
-			other, ok := y.vals[k]
-			if !ok || !equal(x.vals[k], other) {
+		for i, k := range x.keys {
+			other, ok := y.Get(k)
+			if !ok || !equal(x.vals[i], other) {
 				return false
 			}
 		}

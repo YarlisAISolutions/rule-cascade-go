@@ -46,9 +46,9 @@ endpoint follows four steps:
 1. **Evaluate on the server**:
    `rules.evaluate(EvaluationRequest.builder(entity, operation).data(data).original(original).actor(...).build(), Channel.SERVER)`.
    The actor comes from the security context, never from a header the caller controls.
-2. **Refuse on deny**: when `!result.allowed()`, throw a `RuleViolationException(result)` and map it
-   once, in a `@RestControllerAdvice` / exception mapper, to **422** `ProblemDetail` with
-   `type: urn:rule-cascade:rule-violation` and the result (`result.toMap()`) as a property.
+2. **Refuse on deny**: use `rules.enforce(request)`, which throws `RuleViolationException`, and map it
+   once, in a `@RestControllerAdvice` / exception mapper, to **422** with `e.problem()` as the body
+   (`application/problem+json`). It shows no server-only rule; `e.result()` is the whole result for logs.
 3. **Persist**, after applying `compute` effects (`effect.type()` is `value`): the server's value is stored.
 4. **Run `result.commands()`** after the commit (`@TransactionalEventListener(phase = AFTER_COMMIT)` or
    an outbox), once per `idempotencyKey`.

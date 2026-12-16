@@ -14,8 +14,8 @@ type TestOutcome struct {
 
 // subset reports whether every member of expected is present in actual with an equal value.
 func subset(expected, actual *Object) bool {
-	for _, k := range expected.names() {
-		if v, ok := actual.Get(k); !ok || !equal(v, expected.vals[k]) {
+	for i, k := range expected.names() {
+		if v, ok := actual.Get(k); !ok || !equal(v, expected.vals[i]) {
 			return false
 		}
 	}
